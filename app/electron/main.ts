@@ -14,7 +14,10 @@ import { getTelemetrySample } from './sysmon';
 import { Win32HelperClient } from './win32HelperClient';
 import type { AgentUnitState, MagiSettings, MagiSnapshot } from './types';
 
-const DEFAULT_HUB_ROOT = 'D:\\rohit1\\MAGI\\hub';
+const exeDir = path.dirname(app.getPath('exe'));
+const packagedHub = path.join(exeDir, 'hub');
+const devHub = 'D:\\rohit1\\MAGI\\hub';
+const DEFAULT_HUB_ROOT = app.isPackaged && fs.existsSync(packagedHub) ? packagedHub : devHub;
 
 // Keep all Chromium/Electron userData & caches on D: drive
 const electronDataDir = path.join(DEFAULT_HUB_ROOT, '.magi-runtime', 'electron-userdata');

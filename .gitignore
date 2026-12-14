@@ -3,6 +3,7 @@ node_modules/
 dist/
 dist-electron/
 target/
+release/
 .cache/
 
 # Git worktrees & runtime state

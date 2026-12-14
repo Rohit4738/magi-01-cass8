@@ -156,6 +156,7 @@ export async function detectEnvironment(
     runCmd('rustc', ['--version']),
     runCmd('node', ['-v'])
   ]);
+  const exeHelper = path.join(path.dirname(process.execPath), 'magi-win32-helper.exe');
   const releaseHelper = path.join(magiRoot, 'native-helper', 'target', 'release', 'magi-win32-helper.exe');
   const gnuHelper = path.join(
     magiRoot,
@@ -165,7 +166,11 @@ export async function detectEnvironment(
     'release',
     'magi-win32-helper.exe'
   );
-  const helperPath = fs.existsSync(releaseHelper) ? releaseHelper : gnuHelper;
+  const helperPath = fs.existsSync(exeHelper)
+    ? exeHelper
+    : fs.existsSync(releaseHelper)
+      ? releaseHelper
+      : gnuHelper;
   const helperFound = fs.existsSync(helperPath);
 
   const toolchains: BinaryStatus[] = [

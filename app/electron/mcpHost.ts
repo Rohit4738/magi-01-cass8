@@ -26,7 +26,9 @@ export class HubMcpHost {
   async start(): Promise<McpHostStatus> {
     if (this.proc && this.status.running) return this.status;
 
-    const serverScript = path.join(this.magiRoot, 'packages', 'magi-hub-mcp', 'src', 'server.ts');
+    const packagedServer = path.join(path.dirname(process.execPath), 'packages', 'magi-hub-mcp', 'src', 'server.ts');
+    const repoServer = path.join(this.magiRoot, 'packages', 'magi-hub-mcp', 'src', 'server.ts');
+    const serverScript = fs.existsSync(packagedServer) ? packagedServer : repoServer;
     if (!fs.existsSync(serverScript)) {
       throw new Error(`magi-hub-mcp not found at ${serverScript}`);
     }
