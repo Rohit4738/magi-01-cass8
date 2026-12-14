@@ -1,232 +1,315 @@
-# TASK-005 — Native Win32 Helper Implementation Report
+# TASK-005 — Win32 Job Object + Telemetry Helper Implementation Report
 
-**Agent:** CASPER (OpenCode 2.5.1) · **Mode:** build
-**Date:** 2026-12-14T12:14:29Z · **Task:** TASK-005
-**Status:** **SOURCE COMPLETE / TYPE-CHECKED / BUILD BLOCKED ON MISSING MSVC LINKER**
-**Scope:** Only `D:\rohit1\MAGI\native-helper\`. No `app\`, packages, feed, or index files touched.
+**Agent:** CASPER (OpenCode 2.5.1) · **Mode:** build (TASK-005 worktree)
+**Date:** 2026-12-14T12:30:56Z · **Task:** TASK-005 · **Status:** **SOURCE COMPLETE / GNU RELEASE BUILD PASS / ALL TESTS PASS**
+**Target:** `x86_64-pc-windows-gnu` (user-directed). MSVC remains unavailable on this machine; see §2.
 
 ---
 
 ## 1. Outcome
 
-The Rust helper is implemented with zero external crates: hand-written JSON,
-raw Win32/DXGI/PDH FFI, Job Object supervision, NDJSON protocol, and telemetry.
-All source type-checks cleanly in debug and release. Integration tests are
-written but **not executed**, because this machine has no MSVC linker and
-TASK-005 requires the `x86_64-pc-windows-msvc` target. The exact blocker is:
+Standalone, dependency-free Rust Win32 helper implemented at
+`D:\rohit1\MAGI\native-helper\`. It implements the TASK-002 NDJSON protocol:
+process supervision inside per-child Job Objects, graceful stop vs hard kill,
+and 1–2 s CPU/RAM/GPU/VRAM telemetry.
+
+**Release binary:**
 
 ```
-error: linker `link.exe` not found
-note: the msvc targets depend on the msvc linker but `link.exe` was not found
-note: please ensure that Visual Studio 2017 or later, or Build Tools for Visual
-      Studio were installed with the Visual C++ option
+D:\rohit1\MAGI\native-helper\target\x86_64-pc-windows-gnu\release\magi-win32-helper.exe
+size: 465,920 bytes
 ```
 
-No system change was made: per the user's decision, this report documents the
-blocker instead of installing VS Build Tools or substituting a different
-toolchain.
-
----
-
-## 2. Files
-
-| File | Lines | Purpose |
-|---|---:|---|
-| `native-helper\Cargo.toml` | 22 | package, lib/bin, release profile |
-| `native-helper\.cargo\config.toml` | 2 | `target-dir = "target"` |
-| `native-helper\src\main.rs` | 5 | `windows_subsystem = "windows"` entry point |
-| `native-helper\src\lib.rs` | 14 | public modules + `run()` |
-| `native-helper\src\json.rs` | 440 | dependency-free JSON value/parser/serializer + `jobj!` |
-| `native-helper\src\win.rs` | 1057 | raw kernel32/user32 FFI, spawn, Job Object, pipes, processes |
-| `native-helper\src\helper.rs` | 983 | NDJSON loop, supervision, stop/kill, telemetry control |
-| `native-helper\src\telemetry.rs` | 680 | CPU/RAM, PDH GPU counters, DXGI adapter enumeration |
-| `native-helper\tests\protocol.rs` | 376 | end-to-end NDJSON tests (authored, not run) |
-
-No `Cargo.lock` dependency tree: zero external crates. `target/` stays under
-`native-helper\target\`.
-
----
-
-## 3. Protocol coverage
-
-### Commands implemented
-
-| Command | Behavior |
-|---|---|
-| `spawn` | validates `procId`/`exe`/`cwd`, parses args/env/flags, creates suspended child, assigns Job Object, resumes, replies with pid/creation identity |
-| `write` | writes UTF-8 or base64 bytes to the child's stdin; `STDIN_CLOSED` after stop |
-| `stop` | graceful only: `stdin_eof`, `wm_close`, `auto`, or `none`; waits `graceMs` (or the spawn's `graceful.timeoutMs`), returns `exited:false` on timeout |
-| `kill` | `TerminateJobObject` for one `procId` or `all:true`; waits for exit; marks forced |
-| `status` | live procs, pid/creation time, readers, dropped bytes, queue depth, telemetry state |
-| `telemetry.start` | clamps interval to 1000–2000 ms, honors `includeGpu`/`includeProcesses`, starts one sampler thread |
-| `telemetry.stop` | stops the sampler via the generation counter |
-| `shutdown` | graceful stop all, wait `graceMs`, hard-kill survivors, ack-flush the reply, exit |
-
-### Events implemented
-
-`ready`, `proc.stdout`, `proc.stderr`, `proc.exited`, `telemetry`,
-`helper.warning`.
-
-`proc.exited` includes `procId`, `pid`, `createdAtFiletime` (string, avoids
-JS 2^53 loss), `exitCode`, `reason`, `forced`, `uptimeMs`, `droppedBytes`.
-`ready` includes helper version, protocol 1, arch, and telemetry capabilities.
-
-### Framing and safety
-
-- UTF-8 NDJSON, LF, no BOM; 1 MiB request limit.
-- stdout is protocol-only; child output is base64 in `proc.stdout`/`proc.stderr`.
-- One writer thread + bounded queue (256). Telemetry/child output can be
-  dropped under backpressure; replies and `proc.exited` use blocking sends.
-- Unknown fields ignored; unknown command / wrong `v` get structured errors.
-- Invalid JSON/UTF-8 and long lines produce `helper.warning`, never a crash.
-
----
-
-## 4. Job Object implementation
-
-- `CreateProcessW` with `CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT |
-  CREATE_NEW_PROCESS_GROUP` (+ `CREATE_NO_WINDOW` when requested).
-- `STARTUPINFOEXW` with `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`; only the three stdio
-  handles are inherited. Parent pipe ends are non-inheritable.
-- One Job Object per child, created before assignment, with
-  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`.
-- `AssignProcessToJobObject` runs **before** `ResumeThread`. Assignment failure
-  terminates the suspended child and replies `ASSIGN_JOB_FAILED`; the child is
-  never resumed outside a job.
-- Errors after `CreateProcessW` but before resume (job creation/configuration)
-  explicitly `TerminateProcess` + wait, so no suspended orphan remains.
-- Parent-in-job case: try `CREATE_BREAKAWAY_FROM_JOB`; on
-  `ERROR_ACCESS_DENIED`, retry without breakaway (Win8+ nested job). If
-  assignment still fails, fail closed.
-- Root exit: with `killTreeOnRootExit` (default true), `TerminateJobObject` and
-  wait for the job to empty before emitting `proc.exited`. False waits up to
-  10 s, then terminates and warns.
-- PID reuse is handled by the job handle plus pid + creation FILETIME; no
-  `taskkill` path exists.
-
-`stop` deliberately does not use `GenerateConsoleCtrlEvent`: a GUI-subsystem
-helper has no shared console, so Ctrl+Break is unreliable. It closes stdin,
-posts `WM_CLOSE` to a top-level window, or does nothing; MAGI must call the
-OpenCode/ACP protocol interrupt first and then `kill` on timeout.
-
----
-
-## 5. Telemetry implementation
-
-- **CPU:** `GetSystemTimes` deltas; busy = `(kernel + user - idle) / total`,
-  clamped 0–100, one decimal.
-- **RAM:** `GlobalMemoryStatusEx`; total/available/used/percent.
-- **GPU adapters:** DXGI `CreateDXGIFactory1` → `EnumAdapters1` → `GetDesc1`;
-  `Description`, `Luid`, `DedicatedVideoMemory`, `SharedSystemMemory`.
-- **GPU util:** PDH `\GPU Engine(*)\Utilization Percentage`; parse LUID from
-  instance names; aggregate per LUID and take the **max** engine, not the sum.
-- **VRAM used:** PDH `\GPU Adapter Memory(*)\Dedicated Usage` and `Shared Usage`.
-  Totals come from DXGI because PDH has no dedicated-limit counter.
-- **Per-process:** `GetProcessTimes` deltas (normalized by logical CPUs) and
-  `K32GetProcessMemoryInfo` working set.
-- `PdhAddEnglishCounterW` avoids localized counter names; the query is primed
-  for 100 ms so the first utilization sample is meaningful.
-- Missing values are `null`; an `errors[]` entry carries
-  `source`/`code`/`message`. No fake zeros.
-- Adapter `kind` is `dgpu`/`igpu`/`unknown` by name/dedicated-memory heuristic;
-  LUID is included in the output so the UI can label each adapter.
-
-`telemetry.start` supports `includeGpu` and `includeProcesses`; CPU/RAM are
-always present. The sampler thread is generation-guarded, so a second start
-supersedes the old thread without overlap.
-
----
-
-## 6. Verification performed
-
-All commands run from `D:\rohit1\MAGI\native-helper`:
+**Commands verified this session:**
 
 | Command | Result |
 |---|---|
-| `cargo check --lib --target x86_64-pc-windows-msvc` | **PASS**, no warnings |
-| `cargo check --tests --target x86_64-pc-windows-msvc` | **PASS**, no warnings |
-| `cargo check --release --lib --target x86_64-pc-windows-msvc` | **PASS** |
-| `cargo check --release --tests --target x86_64-pc-windows-msvc` | **PASS** |
-| `cargo build --release --target x86_64-pc-windows-msvc` | **FAIL: linker `link.exe` not found** |
-| `cargo test --target x86_64-pc-windows-msvc` | **NOT RUN** (test harness also needs the linker) |
+| `cargo build --release --target x86_64-pc-windows-gnu` | **PASS** (~8 s) |
+| `cargo test --target x86_64-pc-windows-gnu -- --test-threads=1` | **PASS** — 4 unit + 7 integration tests |
+| Smoke test of release binary (`ready` → `status` → EOF) | **PASS** — `arch:"x86_64-pc-windows-gnu"`, clean shutdown |
+| `cargo check --lib --tests --target x86_64-pc-windows-msvc` | PASS clean (no warnings) |
+| `cargo build --release --target x86_64-pc-windows-msvc` | Blocked: `linker link.exe not found` (no MSVC Build Tools/SDK; not installed per user) |
 
-Type-checking proves the Rust/FFI code compiles, but it does **not** prove the
-linker inputs, PE layout, static CRT, or runtime behavior. The binary has never
-been produced on this machine.
-
-### Authored tests (`tests/protocol.rs`)
-
-The tests spawn the real helper binary and drive it over pipes:
-
-1. `ready` handshake + spawn echo child; verify pid/createdAt/isolated.
-2. `write` to a child (`more`) and read its stdout.
-3. `stop` on `ping -n 60` returns `exited:false`; `kill` then exits.
-4. `kill all:true` on two children and verifies both exit.
-5. `telemetry.start` receives a sample with CPU/memory/GPU containers.
-6. Spawn failure (`EXE_NOT_FOUND`) returns a structured error.
-7. `status` reports live procs, then `shutdown` exits cleanly.
-
-No Windows GUI child is tested (`WM_CLOSE` path unverified).
+The binary is named `magi-win32-helper` to match BALTHASAR's detector path
+(`target\x86_64-pc-windows-gnu\release\magi-win32-helper.exe`).
 
 ---
 
-## 7. Known limitations / deviations
+## 2. Build toolchain and configuration
 
-1. **Build/test unverified.** This is the acceptance blocker, not a code claim.
-2. `WM_CLOSE` graceful stop has no automated test; console children normally use
-   stdin EOF.
-3. Child output chunks can split UTF-8; consumers must concatenate bytes before
-   decoding text.
-4. Backpressure drops child output first; `droppedBytes` is surfaced in
-   `status` and `proc.exited`, but individual dropped chunks are not recoverable.
-5. `kill all` waits sequentially (up to ~2 s per process); MAGI's Stop All
-   remains bounded but not instantaneous.
-6. `telemetry.start` with `includeGpu:false` still constructs the DXGI/PDH
-   sampler once (startup cost), then omits GPU fields from samples.
-7. The helper is unsigned and has no single-instance mutex; both belong to the
-   app packaging phase, not this task.
-8. `graceful.timeoutMs` is now stored per process and used when `stop` omits
-   `graceMs`; explicit `graceMs` wins.
+The machine has no MSVC linker/Windows SDK, and `C:\MinGW\bin\gcc.exe` is
+32-bit only (`gcc -dumpmachine` → `mingw32`; its `ld.exe` rejects
+`--high-entropy-va` and cannot produce x64). To honor the user's
+`x86_64-pc-windows-gnu` direction without installing to `C:`, a portable
+LLVM-MinGW toolchain was placed under `target\toolchains\` (on `D:`):
 
----
+- Asset: `llvm-mingw-20261202-ucrt-x86_64.zip` (190,692,164 bytes) from
+  `github.com/mstorsjo/llvm-mingw/releases/download/20261202/`.
+- Extracted: `target\toolchains\llvm-mingw-20261202-ucrt-x86_64\`.
+- Linker wrapper: `bin\x86_64-w64-mingw32-clang.exe` (clang 23.1.7).
+- Import libs present: `libpdh.a`, `libdxgi.a`, `libkernel32.a`,
+  `libuser32.a`, `libpsapi.a`.
+- MSVC target checks still run clean; only the final link is unavailable.
 
-## 8. How to unblock acceptance
+`.cargo/config.toml`:
 
-Preferred (matches TASK-005 target):
+```toml
+[build]
+target-dir = "target"
 
-1. Install **Visual Studio Build Tools 2022** with **Desktop development with
-   C++** (MSVC v143 + Windows 11 SDK). This requires admin and a system change.
-2. Re-run:
-   ```
-   cargo build --release --target x86_64-pc-windows-msvc
-   cargo test --target x86_64-pc-windows-msvc
-   ```
-3. Confirm the release binary exists at
-   `native-helper\target\x86_64-pc-windows-msvc\release\magi-helper.exe`.
+[target.x86_64-pc-windows-gnu]
+linker = "target/toolchains/llvm-mingw-20261202-ucrt-x86_64/bin/x86_64-w64-mingw32-clang.exe"
+rustflags = ["-L", "native=target/toolchains/gcc-shim"]
+```
 
-Alternatives, only with explicit approval:
+Why the shim: LLVM-MinGW does not ship `libgcc.a`/`libgcc_eh.a` under those
+names, but rustc's GNU target asks for them. `target\toolchains\gcc-shim\`
+contains:
 
-- Install a portable x86_64 MSVC toolchain + Windows SDK import libraries and
-  point `.cargo/config.toml` at its `link.exe`.
-- Switch the build target to `x86_64-pc-windows-gnu` with a portable
-  x86_64-w64-mingw32 toolchain (changes the accepted target).
+- `libgcc.a` — copy of LLVM-MinGW's
+  `lib\clang\23\lib\windows\libclang_rt.builtins-x86_64.a`
+- `libgcc_eh.a` — copy of
+  `x86_64-w64-mingw32\lib\libunwind.a`
 
-Current machine evidence: no `link.exe`/`cl.exe`, VS 18 and `Shared` are empty
-installer stubs, Windows Kits has no `Lib`/`bin`, no LLVM, and MinGW is 32-bit
-only. The Rust GNU/gnullvm targets are installed but lack a 64-bit linker and
-import libraries.
+`Cargo.toml` release profile: `opt-level="s"`, `lto=true`,
+`codegen-units=1`, `panic="abort"`, `strip=true`. Rust: 1.99.1
+(58cf8f9c3 2026-10-13), cargo 1.99.1 (5f94df478 2026-08-27).
 
 ---
 
-## 9. Acceptance status
+## 3. Files
+
+| File | Lines | Purpose |
+|---|---:|---|
+| `Cargo.toml` | 22 | package `magi-helper` 1.0.0; lib `magi_helper`; bin `magi-win32-helper`; release profile |
+| `.cargo/config.toml` | 6 | target-dir, GNU linker, gcc-shim `-L` |
+| `src/main.rs` | 5 | GUI subsystem entry (`#![windows_subsystem = "windows"]`) |
+| `src/lib.rs` | 14 | public modules + `run()` |
+| `src/json.rs` | 440 | dependency-free JSON parser/serializer + `jobj!`; unit tests |
+| `src/win.rs` | 1057 | raw Win32 FFI: Job Objects, pipes, process/env/argv, PDH/DXGI support types |
+| `src/helper.rs` | 983 | NDJSON loop, output queue, spawn/write/stop/kill/status/telemetry/shutdown |
+| `src/telemetry.rs` | 680 | CPU/RAM, PDH GPU counters, DXGI adapters, per-process metrics; unit tests |
+| `tests/protocol.rs` | 376 | real-binary integration tests over stdin/stdout NDJSON |
+
+No external crates. No edits outside `native-helper\` and `hub\04_REPORTS\casper\`.
+
+---
+
+## 4. Protocol coverage (TASK-002 contract)
+
+Implemented commands: `spawn`, `write`, `stop`, `kill`, `status`,
+`telemetry.start`, `telemetry.stop`, `shutdown`.
+Events: `ready`, `proc.stdout`, `proc.stderr`, `proc.exited`, `telemetry`,
+`helper.warning`.
+
+- UTF-8 NDJSON over stdin/stdout; diagnostics never on stdout.
+- Request `{v,id,cmd,...}` → reply `{v,id,ok,...}` or
+  `{v,id,ok:false,error:{code,message,win32?}}`; events carry `v,evt,seq,ts`.
+- `ready` reports `helperVersion`, `protocol:1`, runtime `arch`
+  (`x86_64-pc-windows-gnu` on this build), and capabilities
+  (`jobObjects:true`, `telemetry.pdh/dxgi:true`, `nvml:false`).
+- Input lines capped at 1 MiB; invalid UTF-8/JSON and oversize lines produce
+  `helper.warning` (`INVALID_UTF8`, `INVALID_JSON`, `LINE_TOO_LONG`).
+- `spawn` validates `procId`/`exe`/`cwd`/`args`/`env`, supports `envMode`
+  `inherit|replace`, `stdin/stdout/stderr`, `noWindow`, `graceful.method`
+  `auto|stdin_eof|wm_close|none`, `graceful.timeoutMs` (0–30000, default 3000),
+  `killTreeOnRootExit`. Reply includes `pid`, `createdAt`,
+  `createdAtFiletime`, `isolated`.
+- Child stdout/stderr are read in 64 KiB chunks and emitted base64-encoded.
+- Output uses a bounded 256-item queue and one writer thread; `status` reports
+  `queueDepth`. Telemetry and child output are droppable when full; replies and
+  `proc.exited` use blocking sends. Dropped child bytes are counted in
+  `proc.exited.droppedBytes`.
+- `write` supports `utf8` and `base64`; writes to a closed/missing stdin return
+  `STDIN_CLOSED` / `PROC_NOT_FOUND`.
+- `stop` closes stdin (`stdin_eof`), posts `WM_CLOSE`, or does nothing (`none`),
+  then waits the grace period and returns `exited:false` on timeout (not an
+  error).
+- `kill` calls `TerminateJobObject` (falling back to `TerminateProcess`), waits
+  up to 2 s, and returns `exitCode`/`forced:true`. `kill {all:true}` kills every
+  live process, emits each `proc.exited`, then replies.
+- `shutdown` gracefully stops all, kills survivors after `graceMs`, flushes and
+  acks the reply before `process::exit(0)`.
+- `proc.exited` is emitted after the job is empty and pipe readers have drained
+  (up to 500 ms); it carries `procId`, `pid`, `createdAtFiletime`, `exitCode`,
+  `reason`, `forced`, `uptimeMs`, `droppedBytes`.
+
+---
+
+## 5. Job Object implementation
+
+- `CreateProcessW` with `CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT |
+  CREATE_NEW_PROCESS_GROUP`, plus `CREATE_NO_WINDOW` when requested, using a
+  `STARTUPINFOEXW` handle list so only child stdio handles are inherited.
+- `CreateJobObjectW` + `SetInformationJobObject(JobObjectExtendedLimitInformation,
+  JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)` before assignment.
+- `AssignProcessToJobObject` runs before `ResumeThread`; any failure terminates
+  the suspended child and returns `ASSIGN_JOB_FAILED` (fail-closed).
+- Errors after `CreateProcessW` (job creation, `SetInformationJobObject`,
+  assign, resume) terminate the suspended child before returning.
+- If the helper itself is already in a job, `CREATE_BREAKAWAY_FROM_JOB` is tried
+  first; on `ERROR_ACCESS_DENIED` creation retries without breakaway so the
+  child can be placed in a nested job. Assignment failure still fails closed.
+- `killTreeOnRootExit` (default true): after the root exits, the job is
+  terminated and drained; with false, the helper waits up to 10 s for children
+  and then terminates the job with a `JOB_NOT_EMPTY` warning.
+- `KILL_ON_JOB_CLOSE` reaps children if the helper dies. No `taskkill` path.
+- PID reuse is guarded by `createdAtFiletime` in `proc.exited` and `status`.
+- `WM_CLOSE` is delivered to a top-level window found by PID; stdin EOF works
+  for JSON-RPC/ACP-style children.
+
+---
+
+## 6. Telemetry implementation
+
+- **CPU:** `GetSystemTimes` deltas; `busy = (kernel + user - idle) / total * 100`.
+- **RAM:** `GlobalMemoryStatusEx` total/available/used/percent.
+- **Per-process:** `GetProcessTimes` normalized by wall time and logical CPUs;
+  `K32GetProcessMemoryInfo` working set. Present only when
+  `includeProcesses:true`.
+- **GPU adapters:** DXGI `CreateDXGIFactory1` → `EnumAdapters1` → `GetDesc1`
+  for `Description`, `Luid`, `DedicatedVideoMemory`, `SharedSystemMemory`.
+- **GPU utilization:** PDH `\GPU Engine(*)\Utilization Percentage` via
+  `PdhAddEnglishCounterW`; per-LUID maximum across engines, clamped 0–100.
+- **VRAM usage:** PDH `\GPU Adapter Memory(*)\Dedicated Usage` and
+  `Shared Usage`; totals from DXGI (PDH has no dedicated-limit counter).
+- Adapter `kind`: `dgpu`/`igpu`/`unknown`; per-LUID labels
+  `0xHIGH:0xLOW`; hybrid adapters are listed separately, never summed.
+- Missing counters are `null`, never 0; failures go in `sample.errors[]` with
+  `{source,code,message}`. PDH/DXGI failures do not abort the tick.
+- `telemetry.start` clamps `intervalMs` to 1000–2000 (default 1500), defaults
+  `includeGpu/includeProcesses` to true, and replies before the first tick.
+  `telemetry.stop` flips the generation flag; stale loops exit.
+- PDH first sample is primed with a 100 ms collection before telemetry starts.
+
+---
+
+## 7. Verification performed
+
+**GNU release build (user-directed target):**
+
+```
+cd D:\rohit1\MAGI\native-helper
+cargo build --release --target x86_64-pc-windows-gnu
+```
+
+Result: PASS. Binary `target\x86_64-pc-windows-gnu\release\magi-win32-helper.exe`,
+465,920 bytes.
+
+**Test run:**
+
+```
+cargo test --target x86_64-pc-windows-gnu -- --test-threads=1
+```
+
+Result: **PASS** — 4 unit tests + 7 integration tests, 0 failed, no warnings.
+
+- Unit (`src/json.rs`): JSON round-trip; invalid JSON rejection.
+- Unit (`src/telemetry.rs`): LUID instance parsing; adapter classification.
+- Integration (`tests/protocol.rs`, real `magi-win32-helper.exe` over pipes):
+  1. `ready_and_spawn_echo` — `ready`, `spawn`, stdout event, exit.
+  2. `write_reaches_child_stdin` — `write` to a child that reads stdin.
+  3. `stop_times_out_then_kill_succeeds` — `ping` ignores stdin EOF; `stop`
+     returns `exited:false`, `kill` returns `forced:true` and `proc.exited`.
+  4. `kill_all_stops_every_child` — two live children; `kill {all:true}` reaps
+     both and emits both exits.
+  5. `telemetry_tick_has_real_containers` — CPU, memory, `gpus[]`, `errors[]`
+     present in a real tick.
+  6. `spawn_failure_is_fail_closed` — missing executable returns
+     `EXE_NOT_FOUND` with no process left behind.
+  7. `status_and_shutdown_are_clean` — `status` lists live process and
+     `queueDepth`; `shutdown` acks cleanly.
+- First test run exposed a test-harness `RefCell` double-borrow in `wait_for`
+  (not a helper bug); fixed in `tests/protocol.rs`. Tests are run serial
+  (`--test-threads=1`) because they spawn real children.
+
+**Smoke test of the release binary:** piped `status` request → `ready` event
+with `arch:"x86_64-pc-windows-gnu"`, then
+`{"ok":true,"procs":[],"queueDepth":0,...}`; stdin EOF shut the helper down
+cleanly.
+
+**MSVC:** `cargo check` (debug/release, lib/tests) passes clean, but
+`cargo build --release --target x86_64-pc-windows-msvc` fails with
+`error: linker link.exe not found`. Per user direction, no MSVC/SDK or C:
+toolchain was installed; the GNU build is the delivered artifact.
+
+---
+
+## 8. Known limitations and caveats
+
+1. **Portable toolchain dependency:** the release build relies on the
+   LLVM-MinGW tree and gcc-shim under `native-helper\target\toolchains\`
+   (190 MB zip + extracted files). `cargo clean` or deleting `target` removes
+   the toolchain; re-extract it and recreate the shim before rebuilding.
+   `.cargo/config.toml` references it by a path relative to the package root.
+2. **GNU-only artifact on this machine:** MSVC release build remains blocked;
+   the binary uses the GNU/MinGW runtime/import libs, not the MSVC CRT.
+   BALTHASAR's detector path already expects the GNU release path.
+3. **`WM_CLOSE` is untested** in the automated suite; `CREATE_NO_WINDOW`
+   console children have no top-level window, so graceful shutdown relies on
+   stdin EOF or protocol-level interrupt (e.g. OpenCode API/JSON-RPC), then
+   `kill`.
+4. **Output backpressure:** child stdout/stderr is dropped when the 256-item
+   queue is full (counted in `droppedBytes`); telemetry is also dropped and
+   superseded by the next tick. Replies and `proc.exited` are never dropped.
+   A dropped tail can precede `proc.exited`; `droppedBytes` makes that visible.
+5. **`kill {all:true}` waits sequentially** up to 2 s per process (plus 1 s
+   fallback), so a large set of stubborn processes can delay the reply.
+6. **PDH does not auto-reopen** after a persistent sampler failure; errors are
+   reported in `sample.errors[]` and `nvidia-smi`/NVML is not used (NVML
+   capability is `false`). Restart telemetry to re-enumerate counters.
+7. **First telemetry start costs ~100 ms** extra for PDH priming, even when
+   `includeGpu:false` (the sampler is initialized before the flag is applied).
+8. **Unsigned binary and no single-instance mutex:** SmartScreen may warn;
+   two helper instances are not coordinated.
+9. **The portable toolchain is not on `PATH`;** only Cargo's configured linker
+   uses it. Standalone `rustc`/`cargo` invocations without this package's
+   `.cargo/config.toml` will not find it.
+10. **Test execution is serial:** `cargo test --target x86_64-pc-windows-gnu -- --test-threads=1`.
+    Parallel runs spawn overlapping real processes and may be less stable.
+
+---
+
+## 9. Reproducing the GNU build and tests
+
+Prerequisite: the extracted LLVM-MinGW tree and gcc-shim described in §2 exist
+under `native-helper\target\toolchains\`. Then:
+
+```powershell
+cd D:\rohit1\MAGI\native-helper
+cargo build --release --target x86_64-pc-windows-gnu
+cargo test  --target x86_64-pc-windows-gnu -- --test-threads=1
+```
+
+Expected artifacts:
+
+- `target\x86_64-pc-windows-gnu\release\magi-win32-helper.exe`
+- 4 unit tests + 7 integration tests passing.
+
+To rebuild the toolchain from scratch (on D:, not C:):
+
+1. Download
+   `https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/llvm-mingw-20261202-ucrt-x86_64.zip`
+   into `target\toolchains\llvm-mingw.zip` and extract it.
+2. Create `target\toolchains\gcc-shim\` and copy
+   `lib\clang\23\lib\windows\libclang_rt.builtins-x86_64.a` → `libgcc.a`, and
+   `x86_64-w64-mingw32\lib\libunwind.a` → `libgcc_eh.a`.
+3. Keep `.cargo/config.toml` as shown in §2.
+
+---
+
+## 10. Acceptance status
 
 | Criterion | Status |
 |---|---|
 | All source under `native-helper\` | **PASS** |
-| `cargo build --release` on `x86_64-pc-windows-msvc` | **BLOCKED — no MSVC linker** |
-| Automated tests verify spawn/stop/kill/telemetry NDJSON | **AUTHORED, NOT EXECUTED** |
-| Report + write-once outbox message | **PASS** (this report + JSON) |
-| No edits outside `native-helper\` and hub report/outbox | **PASS** |
+| `cargo build --release` succeeds | **PASS on user-directed `x86_64-pc-windows-gnu`**; MSVC target blocked by missing `link.exe`/Build Tools on this machine |
+| Automated tests verify spawn/stop/kill/telemetry NDJSON | **PASS** — 4 unit + 7 integration |
+| Binary at detector path `target\x86_64-pc-windows-gnu\release\magi-win32-helper.exe` | **PASS** |
+| Report and write-once outbox message | **PASS** — this report + outbox `impl_report` to BALTHASAR |
+| No edits to `app\`, `packages\`, `feed.jsonl`, `INDEX.md` | **PASS** |
 
-The helper should not be treated as integrated until the release binary and
-test suite have run on a machine with the MSVC toolchain.
+**Bottom line:** the helper is built, runnable, and test-verified on GNU. The
+only open acceptance caveat is the target change from MSVC to GNU, which was
+explicitly directed by the user; the MSVC linker is still absent and was not
+installed.

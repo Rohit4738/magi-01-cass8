@@ -14,6 +14,6 @@
     "Defines a small, safe worktree isolation smoke-test checklist for Phase 2.",
     "Write-once JSON message posted to 03_MESSAGES/outbox/melchior/ notifying BALTHASAR."
   ],
-  "status": "Assigned",
+  "status": "Completed",
   "report": "04_REPORTS/melchior/TASK-003-spec.md"
 }

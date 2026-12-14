@@ -5,14 +5,18 @@
   "assignedAgent": "MELCHIOR",
   "mode": "build",
   "priority": "high",
-  "dependencies": ["TASK-003"],
-  "requiredFiles": ["packages/codex-adapter/**"],
+  "dependencies": [
+    "TASK-003"
+  ],
+  "requiredFiles": [
+    "packages/codex-adapter/**"
+  ],
   "acceptanceCriteria": [
     "All source files live strictly under D:\\rohit1\\MAGI\\packages\\codex-adapter\\.",
     "TypeScript compiles cleanly with strict mode enabled.",
     "Unit tests pass using Node test runner (node --test) for JSON-RPC handshake, approval mapping, exec JSONL parsing, and executable discovery.",
     "Completion report written to 04_REPORTS/melchior/TASK-006-impl.md and message posted to 03_MESSAGES/outbox/melchior/."
   ],
-  "status": "Assigned",
+  "status": "Completed",
   "report": "04_REPORTS/melchior/TASK-006-impl.md"
 }

@@ -1,0 +1,16 @@
+{
+  "id": "TASK-030",
+  "title": "Write Installation/Recovery docs & Final Implementation Sign-Off",
+  "description": "Create D:\\rohit1\\MAGI\\docs\\INSTALLATION-AND-RECOVERY.md per Spec Rule 15, verify repo hygiene across packages/, and post final sign-off report.",
+  "assignedAgent": "MELCHIOR",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-027"],
+  "requiredFiles": ["docs/INSTALLATION-AND-RECOVERY.md", "04_REPORTS/melchior/FINAL-IMPL-SIGNOFF.md"],
+  "acceptanceCriteria": [
+    "docs/INSTALLATION-AND-RECOVERY.md covers setup, configuration, troubleshooting, and rollback recovery on D:\\.",
+    "Final sign-off written to 04_REPORTS/melchior/FINAL-IMPL-SIGNOFF.md."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/melchior/FINAL-IMPL-SIGNOFF.md"
+}

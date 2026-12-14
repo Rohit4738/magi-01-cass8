@@ -77,7 +77,10 @@ async function findCodexCli(): Promise<string | null> {
   return null;
 }
 
-export async function detectEnvironment(magiRoot: string): Promise<{
+export async function detectEnvironment(
+  magiRoot: string,
+  overrides?: { openCodeCliOverride?: string; codexCliOverride?: string }
+): Promise<{
   balthasar: BinaryStatus;
   casper: BinaryStatus;
   melchior: BinaryStatus;
@@ -102,7 +105,8 @@ export async function detectEnvironment(magiRoot: string): Promise<{
         : 'Antigravity.exe not found'
   };
 
-  const openCodePath = findOpenCodeCli();
+  const overrideOpenCode = overrides?.openCodeCliOverride?.trim();
+  const openCodePath = overrideOpenCode && fs.existsSync(overrideOpenCode) ? overrideOpenCode : findOpenCodeCli();
   let openCodeVer: string | null = null;
   if (openCodePath) {
     const xdgTmp = path.join(os.tmpdir(), 'magi-opencode-probe');
@@ -127,7 +131,8 @@ export async function detectEnvironment(magiRoot: string): Promise<{
       : 'opencode-cli.exe not found in LocalAppData or AppData'
   };
 
-  const codexPath = await findCodexCli();
+  const overrideCodex = overrides?.codexCliOverride?.trim();
+  const codexPath = overrideCodex && fs.existsSync(overrideCodex) ? overrideCodex : await findCodexCli();
   let codexVer: string | null = null;
   if (codexPath) {
     const ver = await runCmd(codexPath, ['--version']);

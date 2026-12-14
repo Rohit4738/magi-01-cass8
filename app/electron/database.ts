@@ -1,7 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import type { ProjectRecord, PromptRecord } from './types';
+import { redactSecrets } from './redact';
+import type { ApprovalItem, AuditEntry, MagiSettings, ProjectRecord, PromptRecord } from './types';
+
+const DEFAULT_SETTINGS: MagiSettings = {
+  bootSplashEnabled: true,
+  telemetryIntervalMs: 1500,
+  openCodeDefaultMode: 'plan',
+  openCodeCliOverride: '',
+  codexCliOverride: '',
+  antigravityMode: 'handoff'
+};
 
 export class MagiDatabase {
   private db: DatabaseSync;
@@ -46,6 +56,23 @@ export class MagiDatabase {
         actor TEXT NOT NULL,
         action TEXT NOT NULL,
         detail TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS approvals (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        resolved_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
       );
     `);
   }
@@ -126,10 +153,118 @@ export class MagiDatabase {
     };
   }
 
+  approvePromptPlan(promptId: string, improvedPrompt: string): void {
+    this.db
+      .prepare("UPDATE prompts SET improved_prompt = ?, status = 'APPROVED' WHERE id = ?")
+      .run(improvedPrompt, promptId);
+    this.logAudit('USER', 'PLAN_APPROVED', `Approved improved prompt & task plan for ${promptId}`);
+  }
+
+  createApproval(
+    projectId: string,
+    taskId: string,
+    agent: string,
+    kind: ApprovalItem['kind'],
+    summary: string
+  ): ApprovalItem {
+    const id = `APR-${Date.now().toString(36).toUpperCase()}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO approvals (id, project_id, task_id, agent, kind, summary, status, created_at, resolved_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, NULL)`
+      )
+      .run(id, projectId, taskId, agent, kind, summary, now);
+    this.logAudit(agent, 'APPROVAL_REQUESTED', `${id} (${kind}): ${summary}`);
+    return { id, projectId, taskId, agent, kind, summary, status: 'PENDING', createdAt: now, resolvedAt: null };
+  }
+
+  listApprovals(projectId: string): ApprovalItem[] {
+    return this.db
+      .prepare(
+        `SELECT id, project_id as projectId, task_id as taskId, agent, kind, summary, status,
+                created_at as createdAt, resolved_at as resolvedAt
+         FROM approvals WHERE project_id = ? ORDER BY created_at DESC LIMIT 25`
+      )
+      .all(projectId) as unknown as ApprovalItem[];
+  }
+
+  resolveApproval(approvalId: string, decision: 'APPROVED' | 'DECLINED' | 'CANCELLED'): boolean {
+    const now = new Date().toISOString();
+    const res = this.db
+      .prepare("UPDATE approvals SET status = ?, resolved_at = ? WHERE id = ? AND status = 'PENDING'")
+      .run(decision, now, approvalId);
+    if (res.changes > 0) {
+      this.logAudit('USER', 'APPROVAL_RESOLVED', `${approvalId} -> ${decision}`);
+      return true;
+    }
+    return false;
+  }
+
+  listAuditLog(limit = 20): AuditEntry[] {
+    return this.db
+      .prepare('SELECT id, ts, actor, action, detail FROM audit_log ORDER BY id DESC LIMIT ?')
+      .all(limit) as unknown as AuditEntry[];
+  }
+
+  backupDatabase(backupDir: string): string {
+    fs.mkdirSync(backupDir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const destPath = path.join(backupDir, `magi-backup-${stamp}.db`);
+    // Safe online SQLite backup (handles WAL cleanly)
+    this.db.exec(`VACUUM INTO '${destPath.replace(/'/g, "''")}'`);
+    this.logAudit('USER', 'DB_BACKUP', `Created SQLite backup at ${destPath}`);
+    return destPath;
+  }
+
+  clearProjectMemory(projectId: string): void {
+    this.db.prepare('DELETE FROM prompts WHERE project_id = ?').run(projectId);
+    this.db.prepare('DELETE FROM approvals WHERE project_id = ?').run(projectId);
+    this.logAudit('USER', 'MEMORY_CLEARED', `Cleared prompts and approvals for ${projectId}`);
+  }
+
+  getSettings(): MagiSettings {
+    const rows = this.db.prepare('SELECT key, value FROM settings').all() as Array<{ key: string; value: string }>;
+    const map = new Map(rows.map((r) => [r.key, r.value]));
+    const intervalRaw = Number(map.get('telemetryIntervalMs'));
+    return {
+      bootSplashEnabled: map.has('bootSplashEnabled') ? map.get('bootSplashEnabled') === 'true' : DEFAULT_SETTINGS.bootSplashEnabled,
+      telemetryIntervalMs:
+        Number.isFinite(intervalRaw) && intervalRaw >= 1000 && intervalRaw <= 2000
+          ? intervalRaw
+          : DEFAULT_SETTINGS.telemetryIntervalMs,
+      openCodeDefaultMode: map.get('openCodeDefaultMode') === 'build' ? 'build' : 'plan',
+      openCodeCliOverride: map.get('openCodeCliOverride') ?? '',
+      codexCliOverride: map.get('codexCliOverride') ?? '',
+      antigravityMode: map.get('antigravityMode') === 'sdk' ? 'sdk' : 'handoff'
+    };
+  }
+
+  saveSettings(next: Partial<MagiSettings>): MagiSettings {
+    const merged: MagiSettings = {
+      ...this.getSettings(),
+      ...next
+    };
+    const clampedInterval = Math.min(2000, Math.max(1000, Math.round(merged.telemetryIntervalMs)));
+    merged.telemetryIntervalMs = clampedInterval;
+
+    const stmt = this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)');
+    for (const [k, v] of Object.entries(merged)) {
+      stmt.run(k, String(v));
+    }
+    this.logAudit('USER', 'SETTINGS_SAVED', `mode=${merged.openCodeDefaultMode}, interval=${merged.telemetryIntervalMs}ms`);
+    return merged;
+  }
+
   logAudit(actor: string, action: string, detail: string): void {
     this.db
       .prepare('INSERT INTO audit_log (ts, actor, action, detail) VALUES (?, ?, ?, ?)')
-      .run(new Date().toISOString(), actor, action, detail);
+      .run(new Date().toISOString(), actor, action, redactSecrets(detail));
+  }
+
+  quickCheck(): string {
+    const row = this.db.prepare('PRAGMA quick_check').get() as { quick_check?: string } | undefined;
+    return row?.quick_check ?? 'unknown';
   }
 
   close(): void {

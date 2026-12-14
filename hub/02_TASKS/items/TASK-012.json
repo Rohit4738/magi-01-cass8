@@ -1,0 +1,17 @@
+{
+  "id": "TASK-012",
+  "title": "Implement MAGI Decision & Consensus Engine package",
+  "description": "Implement the evidence-based MAGI Decision Engine in D:\\rohit1\\MAGI\\packages\\decision-engine\\ per Spec Section 8: collect competing agent claims, require test/command evidence before marking work Completed, support BALTHASAR architectural tie-breaking, and escalate unresolved disagreements to the user.",
+  "assignedAgent": "CASPER",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-004"],
+  "requiredFiles": ["packages/decision-engine/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\decision-engine\\.",
+    "Zero external runtime dependencies; strict tsc --noEmit and node --test pass.",
+    "Report written to 04_REPORTS/casper/TASK-012-impl.md and message posted to 03_MESSAGES/outbox/casper/."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/casper/TASK-012-impl.md"
+}

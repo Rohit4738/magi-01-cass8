@@ -1,0 +1,18 @@
+{
+  "dependencies": [
+    "TASK-004"
+  ],
+  "priority": "high",
+  "title": "System diagnostics and SQLite quick_check",
+  "id": "TASK-024",
+  "assignedAgent": "BALTHASAR",
+  "description": "BALTHASAR Phase 2-6 implementation: System diagnostics and SQLite quick_check",
+  "mode": "lead",
+  "requiredFiles": [
+    "app/**"
+  ],
+  "status": "Completed",
+  "acceptanceCriteria": [
+    "Compiles cleanly with strict tsc and passes node --test"
+  ]
+}

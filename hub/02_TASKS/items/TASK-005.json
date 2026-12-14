@@ -13,6 +13,6 @@
     "Automated unit/integration tests verify spawn/stop/kill/telemetry NDJSON protocol.",
     "Completion report written to 04_REPORTS/casper/TASK-005-impl.md and message posted to 03_MESSAGES/outbox/casper/."
   ],
-  "status": "Assigned",
+  "status": "Completed",
   "report": "04_REPORTS/casper/TASK-005-impl.md"
 }

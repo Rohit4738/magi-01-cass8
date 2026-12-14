@@ -1,0 +1,17 @@
+{
+  "id": "TASK-014",
+  "title": "Build End-to-End Integration & Disposable Worktree Test Suite",
+  "description": "Build D:\\rohit1\\MAGI\\packages\\integration-tests\\ testing real magi-hub-mcp HTTP server, real magi-win32-helper.exe spawn/telemetry/kill, decision-engine, and disposable git worktree isolation.",
+  "assignedAgent": "CASPER",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-005", "TASK-010", "TASK-012"],
+  "requiredFiles": ["packages/integration-tests/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\integration-tests\\.",
+    "All temporary repos/worktrees/DBs created in os.tmpdir() and cleaned up after tests.",
+    "Strict tsc --noEmit and node --test pass."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/casper/TASK-014-impl.md"
+}

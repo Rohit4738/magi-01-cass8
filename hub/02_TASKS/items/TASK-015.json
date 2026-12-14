@@ -1,0 +1,16 @@
+{
+  "id": "TASK-015",
+  "title": "Implement Phase 5 Git Integration, Conflict Detection & Rollback Engine",
+  "description": "Build D:\\rohit1\\MAGI\\packages\\git-integrator\\ handling worktree diff collection, conflict detection before merge, approval-gated merge to main, and rollback on failure.",
+  "assignedAgent": "MELCHIOR",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-013"],
+  "requiredFiles": ["packages/git-integrator/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\git-integrator\\.",
+    "Strict tsc --noEmit and node --test pass using disposable os.tmpdir() git repos."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/melchior/TASK-015-impl.md"
+}

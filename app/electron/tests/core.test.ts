@@ -4,9 +4,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { evaluateOpenCodeQuota } from '../adapters/quotaStateMachine';
+import { classifyChangedAgent } from '../activityTracker';
+import { buildTaskContextSlice } from '../contextSlicer';
 import { MagiDatabase } from '../database';
 import { parseWorktreePorcelain } from '../gitManager';
-import { readHubMessages, readHubTasks } from '../hubSync';
+import { readHubMessages, readHubReportContent, readHubTasks, updateHubTask } from '../hubSync';
+import { buildBalthasarHandoffPacket, validateBalthasarPlan } from '../plannerBridge';
+import { redactSecrets } from '../redact';
 
 test('evaluateOpenCodeQuota handles N/A, AUTH, DEPLETED, WARNING, and hysteresis', () => {
   const na = evaluateOpenCodeQuota({
@@ -100,6 +104,35 @@ test('MagiDatabase creates WAL db, projects, and prompts in temp dir', () => {
     const prompt = db.createPrompt(created.id, 'Build a window manager');
     assert.equal(prompt.status, 'AWAITING_PLAN');
     assert.equal(db.listPrompts(created.id).length, 1);
+
+    const apr = db.createApproval(created.id, 'TASK-101', 'MELCHIOR', 'gitMerge', 'Merge melchior/TASK-101');
+    assert.equal(apr.status, 'PENDING');
+    assert.equal(db.resolveApproval(apr.id, 'APPROVED'), true);
+    // Re-resolving an already-resolved approval must return false
+    assert.equal(db.resolveApproval(apr.id, 'DECLINED'), false);
+    assert.equal(db.listApprovals(created.id)[0]?.status, 'APPROVED');
+    assert.ok(db.listAuditLog(10).length >= 3);
+    assert.equal(db.quickCheck(), 'ok');
+
+    const backupPath = db.backupDatabase(path.join(tmpHub, 'backups'));
+    assert.equal(fs.existsSync(backupPath), true);
+
+    db.clearProjectMemory(created.id);
+    assert.equal(db.listPrompts(created.id).length, 0);
+    assert.equal(db.listApprovals(created.id).length, 0);
+
+    const defaults = db.getSettings();
+    assert.equal(defaults.bootSplashEnabled, true);
+    assert.equal(defaults.telemetryIntervalMs, 1500);
+    const saved = db.saveSettings({
+      bootSplashEnabled: false,
+      telemetryIntervalMs: 5000, // should clamp to 2000
+      openCodeDefaultMode: 'build'
+    });
+    assert.equal(saved.bootSplashEnabled, false);
+    assert.equal(saved.telemetryIntervalMs, 2000);
+    assert.equal(saved.openCodeDefaultMode, 'build');
+
     db.close();
   } finally {
     fs.rmSync(tmpHub, { recursive: true, force: true });
@@ -111,4 +144,159 @@ test('hubSync reads real tasks and messages from D:\\rohit1\\MAGI\\hub', () => {
   const msgs = readHubMessages('D:\\rohit1\\MAGI\\hub');
   assert.ok(tasks.length >= 6);
   assert.ok(msgs.length >= 3);
+
+  const kickoff = readHubReportContent(
+    'D:\\rohit1\\MAGI\\hub',
+    'D:\\rohit1\\MAGI\\hub\\04_REPORTS\\balthasar\\PHASE1-kickoff.md'
+  );
+  assert.match(kickoff, /BALTHASAR/);
+  assert.throws(() => readHubReportContent('D:\\rohit1\\MAGI\\hub', 'D:\\rohit1\\MAGI\\hub\\00_CHARTER.md'));
+
+  const tmpHub = fs.mkdtempSync(path.join(os.tmpdir(), 'magi-task-update-'));
+  try {
+    const itemsDir = path.join(tmpHub, '02_TASKS', 'items');
+    fs.mkdirSync(itemsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(itemsDir, 'TASK-999.json'),
+      JSON.stringify({
+        id: 'TASK-999',
+        title: 'Test',
+        description: 'Test',
+        assignedAgent: 'MELCHIOR',
+        priority: 'high',
+        dependencies: [],
+        requiredFiles: [],
+        acceptanceCriteria: [],
+        status: 'Ready'
+      }),
+      'utf-8'
+    );
+    const updated = updateHubTask(tmpHub, 'TASK-999', { status: 'Running', assignedAgent: 'CASPER' });
+    assert.equal(updated.status, 'Running');
+    assert.equal(updated.assignedAgent, 'CASPER');
+  } finally {
+    fs.rmSync(tmpHub, { recursive: true, force: true });
+  }
+});
+
+test('plannerBridge validates plans, catches dependency cycles, and rejects overlapping files', () => {
+  const packet = buildBalthasarHandoffPacket('MAGI', 'D:\\rohit1\\MAGI', 'Build a window manager');
+  assert.match(packet, /Build a window manager/);
+
+  const validRes = validateBalthasarPlan(
+    JSON.stringify({
+      improvedPrompt: 'Build a Win32 window tiling manager with SQLite layout persistence.',
+      tasks: [
+        {
+          id: 'TASK-101',
+          title: 'Implement backend',
+          description: 'Backend layout engine',
+          assignedAgent: 'MELCHIOR',
+          dependencies: [],
+          requiredFiles: ['src/backend.ts'],
+          acceptanceCriteria: ['Compiles cleanly']
+        },
+        {
+          id: 'TASK-102',
+          title: 'Write tests',
+          description: 'Unit tests',
+          assignedAgent: 'CASPER',
+          dependencies: ['TASK-101'],
+          requiredFiles: ['tests/backend.test.ts'],
+          acceptanceCriteria: ['All pass']
+        }
+      ]
+    })
+  );
+  assert.equal(validRes.valid, true);
+
+  const overlapRes = validateBalthasarPlan(
+    JSON.stringify({
+      improvedPrompt: 'Test overlap',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'A',
+          description: 'A',
+          assignedAgent: 'MELCHIOR',
+          dependencies: [],
+          requiredFiles: ['src/shared.ts'],
+          acceptanceCriteria: []
+        },
+        {
+          id: 'T2',
+          title: 'B',
+          description: 'B',
+          assignedAgent: 'CASPER',
+          dependencies: [],
+          requiredFiles: ['src\\shared.ts'],
+          acceptanceCriteria: []
+        }
+      ]
+    })
+  );
+  assert.equal(overlapRes.valid, false);
+  assert.match(overlapRes.errors[0] ?? '', /File conflict/);
+
+  const cycleRes = validateBalthasarPlan(
+    JSON.stringify({
+      improvedPrompt: 'Test cycle',
+      tasks: [
+        {
+          id: 'T1',
+          title: 'A',
+          description: 'A',
+          assignedAgent: 'MELCHIOR',
+          dependencies: ['T2'],
+          requiredFiles: ['a.ts'],
+          acceptanceCriteria: []
+        },
+        {
+          id: 'T2',
+          title: 'B',
+          description: 'B',
+          assignedAgent: 'CASPER',
+          dependencies: ['T1'],
+          requiredFiles: ['b.ts'],
+          acceptanceCriteria: []
+        }
+      ]
+    })
+  );
+  assert.equal(cycleRes.valid, false);
+  assert.match(cycleRes.errors.join(' '), /cycle/i);
+});
+
+test('redactSecrets masks JWTs, AWS keys, Bearer tokens, and key=value secrets', () => {
+  const raw = [
+    'Authorization: Bearer my-secret-token-12345',
+    'AWS_KEY=AKIA1234567890ABCDEF',
+    'jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3OCJ9.abcdefghijk',
+    'api_key->sk-proj-1234567890abcdef'
+  ].join('\n');
+  const clean = redactSecrets(raw);
+  assert.doesNotMatch(clean, /my-secret-token-12345/);
+  assert.doesNotMatch(clean, /AKIA1234567890ABCDEF/);
+  assert.doesNotMatch(clean, /eyJhbGciOiJIUzI1NiJ9/);
+  assert.doesNotMatch(clean, /sk-proj-1234567890abcdef/);
+});
+
+test('buildTaskContextSlice respects character budget and filters relevant messages', () => {
+  const tasks = readHubTasks('D:\\rohit1\\MAGI\\hub');
+  const msgs = readHubMessages('D:\\rohit1\\MAGI\\hub');
+  const slice = buildTaskContextSlice({
+    hubRoot: 'D:\\rohit1\\MAGI\\hub',
+    task: tasks[0]!,
+    recentMessages: msgs,
+    maxChars: 900
+  });
+  assert.ok(slice.length <= 920);
+  assert.match(slice, /CONTEXT SLICE:/);
+});
+
+test('classifyChangedAgent maps real file writes to BALTHASAR, MELCHIOR, or CASPER', () => {
+  assert.equal(classifyChangedAgent('app/src/App.tsx'), 'BALTHASAR');
+  assert.equal(classifyChangedAgent('packages/session-bridge/src/index.ts'), 'MELCHIOR');
+  assert.equal(classifyChangedAgent('packages/integration-tests/tests/live.test.ts'), 'CASPER');
+  assert.equal(classifyChangedAgent('app/node_modules/foo/index.js'), null);
 });

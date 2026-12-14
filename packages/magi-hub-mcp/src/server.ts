@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { AGENTS, authenticateBearer, parseAgent, type Agent } from "./security.ts";
+import { AGENTS, assertAgentScope, authenticateBearer, HubValidationError, type Agent } from "./security.ts";
 import { HubStore, type HubMessageInput } from "./store.ts";
 
 interface RpcRequest { jsonrpc?: unknown; id?: string | number | null; method?: unknown; params?: unknown }
-interface McpServerOptions {
+export interface McpServerOptions {
   hubRoot: string;
   databasePath: string;
   tokens: Record<Agent, string>;
@@ -71,6 +71,7 @@ export class MagiHubMcpServer {
   private readonly maxRequestBytes: number;
   private server: Server | undefined;
   private listening: McpAddress | undefined;
+  private closed = false;
 
   constructor(options: McpServerOptions) {
     const unique = new Set<string>();
@@ -87,9 +88,15 @@ export class MagiHubMcpServer {
   }
 
   async start(): Promise<McpAddress> {
+    if (this.closed) throw new Error("MagiHubMcpServer has been closed.");
     if (this.listening) return this.listening;
     await this.store.initialize();
-    this.server = createServer((request, response) => { void this.handle(request, response); });
+    this.server = createServer((request, response) => {
+      void this.handle(request, response).catch(() => {
+        if (!response.headersSent) jsonResponse(response, 500, { error: "Internal server error." });
+        else response.destroy();
+      });
+    });
     await new Promise<void>((resolvePromise, rejectPromise) => {
       this.server?.once("error", rejectPromise);
       this.server?.listen(this.port, "127.0.0.1", () => resolvePromise());
@@ -101,10 +108,12 @@ export class MagiHubMcpServer {
   }
 
   async close(): Promise<void> {
+    if (this.closed) return;
     if (this.server?.listening) await new Promise<void>((resolvePromise, rejectPromise) => this.server?.close((error) => error ? rejectPromise(error) : resolvePromise()));
     this.server = undefined;
     this.listening = undefined;
     this.store.close();
+    this.closed = true;
   }
 
   private async handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -144,9 +153,10 @@ export class MagiHubMcpServer {
       return;
     }
     const rpc = payload as RpcRequest;
+    const method = payload.method as string;
     const hasId = Object.hasOwn(payload, "id");
     if (!hasId) {
-      if (rpc.method === "notifications/initialized" || rpc.method.startsWith("notifications/")) { response.writeHead(202).end(); return; }
+      if (method === "notifications/initialized" || method.startsWith("notifications/")) { response.writeHead(202).end(); return; }
       response.writeHead(202).end();
       return;
     }
@@ -155,10 +165,11 @@ export class MagiHubMcpServer {
       return;
     }
     try {
-      const result = await this.dispatch(rpc.method, rpc.params, caller);
+      const result = await this.dispatch(method, rpc.params, caller);
       jsonResponse(response, 200, { jsonrpc: "2.0", id: rpc.id, result });
     } catch (error) {
-      jsonResponse(response, 200, rpcError(rpc.id, -32602, error instanceof Error ? error.message : "Request failed."));
+      if (error instanceof HubValidationError) jsonResponse(response, 200, rpcError(rpc.id, -32602, error.message));
+      else jsonResponse(response, 200, rpcError(rpc.id, -32603, "Internal error."));
     }
   }
 
@@ -166,6 +177,7 @@ export class MagiHubMcpServer {
     const values = isRecord(params) ? params : {};
     if (method === "initialize") {
       const requested = values.protocolVersion;
+      if (typeof requested === "string" && requested !== PROTOCOL_VERSION) throw new HubValidationError(`Unsupported MCP protocol version: ${requested}`);
       return {
         protocolVersion: typeof requested === "string" ? requested : PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
@@ -177,17 +189,24 @@ export class MagiHubMcpServer {
     if (method === "tools/list") return { tools: TOOLS };
     if (method !== "tools/call") throw new Error(`Unsupported MCP method: ${method}`);
     const name = values.name;
-    const args = isRecord(values.arguments) ? values.arguments : {};
-    // MCP tool failures are returned as isError results; identity checks still happen before dispatch.
-    if (name === "hub_get_brief") return toolSuccess(await this.store.getBrief(String(args.taskId ?? "")));
-    if (name === "hub_read_inbox") return toolSuccess(await this.store.readInbox(caller, String(args.taskId ?? ""), Number(args.limit ?? 50)));
-    if (name === "hub_post_message") return toolSuccess(await this.store.postMessage(caller, args as unknown as HubMessageInput));
-    if (name === "hub_submit_report") return toolSuccess(await this.store.submitReport(caller, String(args.taskId ?? ""), String(args.fileName ?? ""), String(args.content ?? "")));
-    if (name === "hub_get_context_slice") {
-      const refs = Array.isArray(args.refs) ? args.refs as string[] : [];
-      return toolSuccess(await this.store.getContextSlice(caller, String(args.taskId ?? ""), refs));
+    assertAgentScope(values, caller);
+    if (!isRecord(values.arguments)) return toolFailure(new Error("Tool arguments must be an object."));
+    const args = values.arguments;
+    try {
+      assertAgentScope(args, caller);
+      if (name === "hub_get_brief") return toolSuccess(await this.store.getBrief(String(args.taskId ?? "")));
+      if (name === "hub_read_inbox") return toolSuccess(await this.store.readInbox(caller, String(args.taskId ?? ""), Number(args.limit ?? 50)));
+      if (name === "hub_post_message") return toolSuccess(await this.store.postMessage(caller, args as unknown as HubMessageInput));
+      if (name === "hub_submit_report") return toolSuccess(await this.store.submitReport(caller, String(args.taskId ?? ""), String(args.fileName ?? ""), String(args.content ?? "")));
+      if (name === "hub_get_context_slice") {
+        const refs = Array.isArray(args.refs) ? args.refs as string[] : [];
+        return toolSuccess(await this.store.getContextSlice(caller, String(args.taskId ?? ""), refs));
+      }
+      return toolFailure(new Error(`Unknown MAGI tool: ${String(name)}`));
+    } catch (error) {
+      if (error instanceof HubValidationError) return toolFailure(error);
+      throw error;
     }
-    return toolFailure(new Error(`Unknown MAGI tool: ${String(name)}`));
   }
 }
 

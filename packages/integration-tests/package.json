@@ -1,0 +1,14 @@
+{
+  "name": "@magi/integration-tests",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Live end-to-end and disposable-worktree integration tests for MAGI packages",
+  "scripts": {
+    "typecheck": "node ../../app/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
+    "test": "node --test tests/*.test.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

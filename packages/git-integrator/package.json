@@ -1,0 +1,12 @@
+{
+  "name": "@magi/git-integrator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Approved, rollback-capable Git integration primitives for MAGI",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  },
+  "engines": { "node": ">=22.18.0" }
+}

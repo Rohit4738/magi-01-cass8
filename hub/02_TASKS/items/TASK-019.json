@@ -1,0 +1,18 @@
+{
+  "dependencies": [
+    "TASK-004"
+  ],
+  "priority": "high",
+  "title": "Secret redaction filter for app logs and SQLite",
+  "id": "TASK-019",
+  "assignedAgent": "BALTHASAR",
+  "description": "BALTHASAR Phase 2-6 implementation: Secret redaction filter for app logs and SQLite",
+  "mode": "lead",
+  "requiredFiles": [
+    "app/**"
+  ],
+  "status": "Completed",
+  "acceptanceCriteria": [
+    "Compiles cleanly with strict tsc and passes node --test"
+  ]
+}

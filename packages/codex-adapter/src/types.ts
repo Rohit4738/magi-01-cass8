@@ -27,7 +27,7 @@ export type AdapterEvent =
   | { type: "task.started"; taskId: string; threadId: string; turnId?: string }
   | { type: "turn.started"; taskId: string; threadId: string; turnId: string }
   | { type: "message.delta"; taskId: string; threadId: string; turnId: string; text: string }
-  | { type: "item"; taskId: string; threadId: string; turnId: string; item: unknown; state: "started" | "completed" }
+  | { type: "item"; taskId: string; threadId: string; turnId: string; item: unknown; state: "started" | "updated" | "completed" }
   | { type: "approval.required"; request: ApprovalRequest }
   | { type: "approval.resolved"; taskId: string; approvalId: string | number; decision: ApprovalDecision }
   | { type: "turn.completed"; taskId: string; threadId: string; turnId: string; status: TurnStatus; error?: string }

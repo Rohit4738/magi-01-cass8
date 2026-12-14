@@ -1,0 +1,18 @@
+{
+  "dependencies": [
+    "TASK-004"
+  ],
+  "priority": "high",
+  "title": "BALTHASAR active/planning blink state",
+  "id": "TASK-021",
+  "assignedAgent": "BALTHASAR",
+  "description": "BALTHASAR Phase 2-6 implementation: BALTHASAR active/planning blink state",
+  "mode": "lead",
+  "requiredFiles": [
+    "app/**"
+  ],
+  "status": "Completed",
+  "acceptanceCriteria": [
+    "Compiles cleanly with strict tsc and passes node --test"
+  ]
+}

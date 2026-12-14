@@ -24,11 +24,17 @@ export class OpenCodeAdapter {
   private quotaState: QuotaState = 'N/A';
   private quotaDetail = 'Not connected';
   private consecutive429 = 0;
+  private activeSessionId: string | null = null;
+  private turnInFlight = false;
 
   constructor(private readonly cliPath: string) {}
 
   isRunning(): boolean {
     return this.proc !== null && this.server !== null;
+  }
+
+  isTurnRunning(): boolean {
+    return this.turnInFlight;
   }
 
   getQuota(): { state: QuotaState; detail: string } {
@@ -157,9 +163,39 @@ export class OpenCodeAdapter {
       method: 'POST',
       headers: { Authorization: this.authHeader() }
     });
+    this.turnInFlight = false;
+  }
+
+  async runPrompt(opts: OpenCodeSessionOptions & { prompt: string }): Promise<{ sessionId: string; status: number }> {
+    if (!this.server) throw new Error('OpenCode server not running');
+    this.turnInFlight = true;
+    try {
+      const sessionId = await this.createSession(opts);
+      this.activeSessionId = sessionId;
+      const res = await fetch(`${this.server.url}/api/session/${encodeURIComponent(sessionId)}/prompt`, {
+        method: 'POST',
+        headers: {
+          Authorization: this.authHeader(),
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ text: opts.prompt })
+      });
+      await fetch(`${this.server.url}/api/experimental/session/${encodeURIComponent(sessionId)}/wait`, {
+        method: 'POST',
+        headers: { Authorization: this.authHeader() }
+      });
+      return { sessionId, status: res.status };
+    } finally {
+      this.turnInFlight = false;
+    }
   }
 
   stopServer(): void {
+    if (this.activeSessionId && this.server) {
+      void this.interruptSession(this.activeSessionId);
+    }
+    this.turnInFlight = false;
+    this.activeSessionId = null;
     if (this.proc) {
       this.proc.kill();
       this.proc = null;

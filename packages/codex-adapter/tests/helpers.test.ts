@@ -27,7 +27,7 @@ test("exec parser handles the real compact JSONL lifecycle shapes", () => {
     JSON.stringify({ type: "thread.started", thread_id: "thread-real" }),
     JSON.stringify({ type: "turn.started" }),
     JSON.stringify({ type: "item.completed", item: { id: "item-1", type: "agent_message", text: "done" } }),
-    JSON.stringify({ type: "turn.completed", usage: { input_tokens: 3 } }),
+    JSON.stringify({ type: "turn.completed", status: "completed", usage: { input_tokens: 3 } }),
   ].join("\n"), { taskId: "TASK-REAL" });
   assert.deepEqual(events.map((event) => event.type), ["task.started", "turn.started", "item", "turn.completed"]);
   assert.equal(events[1]?.type === "turn.started" ? events[1].threadId : "", "thread-real");

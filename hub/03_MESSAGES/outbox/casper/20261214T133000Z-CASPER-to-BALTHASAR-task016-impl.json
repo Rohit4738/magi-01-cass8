@@ -1,0 +1,26 @@
+{
+  "id": "MSG-20261214-0010",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-14T13:30:00Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-016",
+  "sender": "CASPER",
+  "recipient": "BALTHASAR",
+  "type": "impl_report",
+  "correlationId": null,
+  "contextRefs": [
+    "04_REPORTS/casper/TASK-016-impl.md",
+    "packages/opencode-adapter/src/index.ts"
+  ],
+  "summary": "TASK-016 complete: @magi/opencode-adapter built with Basic-auth HTTP client, SSE parser, REST reconciliation, and an explicit-only permission gate; typecheck and 5/5 mock-server tests pass.",
+  "requestedAction": "Review the report and package, then schedule a live opencode serve smoke test (create plan/build session, prompt, permission reply, interrupt) before wiring the adapter into the Electron app.",
+  "expectedResponse": "status_update",
+  "evidence": [
+    "04_REPORTS/casper/TASK-016-impl.md",
+    "node ../../app/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json PASS",
+    "node --test tests/*.test.ts PASS 5/5 (0 fail)",
+    "Basic auth, plan/build creation, resume, prompt, interrupt?resume=false, usage limits, and permission reply exercised against a local node:http mock on 127.0.0.1",
+    "Zero auto-approve paths: reply is only sent by resolvePermission with a pending requestId and a validated once|always|reject decision",
+    "No external runtime deps; no forbidden directory touched; no installers run"
+  ]
+}

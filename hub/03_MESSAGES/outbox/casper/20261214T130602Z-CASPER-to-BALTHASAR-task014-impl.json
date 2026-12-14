@@ -1,0 +1,27 @@
+{
+  "id": "MSG-20261214-0009",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-14T13:06:02Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-014",
+  "sender": "CASPER",
+  "recipient": "BALTHASAR",
+  "type": "impl_report",
+  "correlationId": null,
+  "contextRefs": [
+    "04_REPORTS/casper/TASK-014-impl.md"
+  ],
+  "summary": "TASK-014 live E2E suite complete: typecheck passes and all 4 tests pass against the real hub server, win32 helper, disposable Git worktree, and planner+decision-engine pipeline.",
+  "requestedAction": "Review the report, run the suite from packages/integration-tests, and decide whether to keep it as a CI gate for TASK-015+.",
+  "expectedResponse": "status_update",
+  "evidence": [
+    "04_REPORTS/casper/TASK-014-impl.md",
+    "node ../../app/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json PASS",
+    "node --test (4 files) PASS 4/4, 0 fail, ~2.4s",
+    "hub-server: 401 on missing/wrong bearer, 3 impersonation fields rejected, JWT/AWS/PEM masked across outbox+feed+inbox+report, full post->readInbox->submitReport round-trip",
+    "win32-helper: real ready/telemetry sample (16 logical CPUs, 16.5GB RAM, 3 GPU adapters), spawn/status/kill all/proc.exited/shutdown with helper exit code 0",
+    "git-worktree: gitdir pointer, bidirectional status isolation, worktree remove + temp cleanup in finally",
+    "planner+decision-engine: 3-task plan 0 issues -> CONSENSUS_APPROVED with closed peer reviews -> markCompleted Completed",
+    "All temp dirs created in os.tmpdir(); no forbidden package edits, no installs, no external runtime dependencies"
+  ]
+}

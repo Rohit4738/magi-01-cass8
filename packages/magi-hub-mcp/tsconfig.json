@@ -7,7 +7,7 @@
     "noEmit": true,
     "skipLibCheck": true,
     "types": ["node"],
-    "typeRoots": ["../../app/node_modules/@types"],
+    "typeRoots": ["./node_modules/@types", "../../app/node_modules/@types"],
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true,

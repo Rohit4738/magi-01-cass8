@@ -23,13 +23,13 @@ export function parseExecJsonlLine(line: string, context: ExecJsonlContext): Ada
     events.push({ type: "message.delta", taskId, threadId, turnId, text: String(redactValue(record.delta)) });
   } else if ((type === "turn.completed" || type === "turn.failed") && threadId) {
     const rawStatus = (record.status ?? (record.turn as Record<string, unknown> | undefined)?.status);
-    const status: TurnStatus = type === "turn.failed" ? "failed" : rawStatus === "interrupted" ? "interrupted" : "completed";
+    const status: TurnStatus = type === "turn.failed" ? "failed" : rawStatus === "completed" ? "completed" : rawStatus === "interrupted" ? "interrupted" : "failed";
     const error = record.error && typeof record.error === "object" && typeof (record.error as Record<string, unknown>).message === "string"
       ? String((redactValue(record.error) as Record<string, unknown>).message) : undefined;
-    events.push({ type: "turn.completed", taskId, threadId, turnId, status, ...(error ? { error } : {}) });
+    events.push({ type: "turn.completed", taskId, threadId, turnId, status, ...(error ? { error } : status === "failed" ? { error: "Codex exec turn failed or returned an unknown status." } : {}) });
   } else if (type === "item.started" || type === "item.completed" || type === "item.updated") {
     const item = redactValue(record.item ?? record);
-    events.push({ type: "item", taskId, threadId, turnId, item, state: type === "item.started" ? "started" : "completed" });
+    events.push({ type: "item", taskId, threadId, turnId, item, state: type === "item.started" ? "started" : type === "item.updated" ? "updated" : "completed" });
   } else if (type === "error") {
     const detail = typeof (safe as Record<string, unknown>).message === "string" ? (safe as Record<string, unknown>).message : "Codex exec reported an error.";
     events.push({ type: "adapter.error", taskId, code: type.toUpperCase().replaceAll(".", "_"), message: String(detail) });

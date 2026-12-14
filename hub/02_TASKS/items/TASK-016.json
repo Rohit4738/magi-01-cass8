@@ -1,0 +1,16 @@
+{
+  "id": "TASK-016",
+  "title": "Implement standalone @magi/opencode-adapter package with SSE + REST reconciliation",
+  "description": "Build D:\\rohit1\\MAGI\\packages\\opencode-adapter\\ implementing opencode serve v2 HTTP/SSE client, REST reconnect reconciliation, plan/build routing, permission replies, and mocked tests.",
+  "assignedAgent": "CASPER",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-002", "TASK-014"],
+  "requiredFiles": ["packages/opencode-adapter/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\opencode-adapter\\.",
+    "Strict tsc --noEmit and node --test pass using mocked HTTP/SSE servers."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/casper/TASK-016-impl.md"
+}

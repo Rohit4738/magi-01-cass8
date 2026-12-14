@@ -3,6 +3,7 @@ import { isAbsolute, resolve, sep } from "node:path";
 
 export const AGENTS = ["BALTHASAR", "CASPER", "MELCHIOR"] as const;
 export type Agent = typeof AGENTS[number];
+export class HubValidationError extends Error { override name = "HubValidationError"; }
 
 export function parseAgent(value: string): Agent | undefined {
   return AGENTS.find((agent) => agent === value.toUpperCase());
@@ -27,7 +28,7 @@ export function assertAgentScope(input: Record<string, unknown>, caller: Agent):
   for (const field of ["agent", "sender", "as"]) {
     const requested = input[field];
     if (requested !== undefined && (typeof requested !== "string" || parseAgent(requested) !== caller)) {
-      throw new Error("Cross-agent identity override is not permitted.");
+      throw new HubValidationError("Cross-agent identity override is not permitted.");
     }
   }
 }
@@ -35,23 +36,24 @@ export function assertAgentScope(input: Record<string, unknown>, caller: Agent):
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 export function safeRelativePath(root: string, relativePath: string): string {
-  if (!relativePath || relativePath.includes("\0") || isAbsolute(relativePath) || /^[a-z]:/i.test(relativePath)) {
-    throw new Error("Path must be a non-empty relative path.");
+  relativePath = relativePath.normalize("NFKC");
+  if (!relativePath || /[\u0000-\u001F\u007F]/.test(relativePath) || isAbsolute(relativePath) || /^[a-z]:/i.test(relativePath)) {
+    throw new HubValidationError("Path must be a non-empty relative path.");
   }
   const parts = relativePath.replaceAll("\\", "/").split("/");
   if (parts.some((part) => !part || part === "." || part === ".." || part.endsWith(".") || part.endsWith(" ") || WINDOWS_RESERVED.test(part) || part.includes(":"))) {
-    throw new Error("Path contains an unsafe component.");
+    throw new HubValidationError("Path contains an unsafe component.");
   }
   const base = resolve(root);
   const target = resolve(base, ...parts);
   if (target !== base && !target.toLowerCase().startsWith(`${base}${sep}`.toLowerCase())) {
-    throw new Error("Path escapes the allowed root.");
+    throw new HubValidationError("Path escapes the allowed root.");
   }
   return target;
 }
 
 export function assertTaskId(taskId: unknown): asserts taskId is string {
   if (typeof taskId !== "string" || !/^TASK-[A-Z0-9][A-Z0-9-]{0,39}$/i.test(taskId)) {
-    throw new Error("A valid taskId is required.");
+    throw new HubValidationError("A valid taskId is required.");
   }
 }

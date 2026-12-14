@@ -90,3 +90,34 @@ export function readHubReports(hubRoot: string): HubReportSummary[] {
 
   return reports.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
+
+export function readHubReportContent(hubRoot: string, reportFullPath: string): string {
+  const reportsDir = path.resolve(hubRoot, '04_REPORTS');
+  const resolved = path.resolve(reportFullPath);
+  if (!resolved.startsWith(reportsDir + path.sep) || !resolved.endsWith('.md')) {
+    throw new Error('Access denied: path must be a .md file inside 04_REPORTS');
+  }
+  return fs.readFileSync(resolved, 'utf-8');
+}
+
+export function updateHubTask(
+  hubRoot: string,
+  taskId: string,
+  patch: { status?: string; assignedAgent?: string }
+): HubTask {
+  const safeId = taskId.replace(/[^A-Za-z0-9_-]/g, '');
+  const taskPath = path.join(hubRoot, '02_TASKS', 'items', `${safeId}.json`);
+  if (!fs.existsSync(taskPath)) {
+    throw new Error(`Task ${safeId} not found`);
+  }
+  const current = JSON.parse(fs.readFileSync(taskPath, 'utf-8')) as HubTask;
+  const updated: HubTask = {
+    ...current,
+    ...(patch.status ? { status: patch.status } : {}),
+    ...(patch.assignedAgent ? { assignedAgent: patch.assignedAgent } : {})
+  };
+  const tmpPath = `${taskPath}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(updated, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, taskPath);
+  return updated;
+}

@@ -1,0 +1,17 @@
+{
+  "id": "TASK-031",
+  "title": "Supercar-grade NERV boot splash, SQLite Settings & Operator Guide",
+  "description": "Upgrade NERV boot splash to borderless screen-blended multi-part animation, add SQLite-persisted Settings & How to Use MAGI Guide view, one-click Copy Packet, and live Electron launch verification.",
+  "assignedAgent": "BALTHASAR",
+  "mode": "lead",
+  "priority": "high",
+  "dependencies": ["TASK-026"],
+  "requiredFiles": ["app/**"],
+  "acceptanceCriteria": [
+    "NervBootSplash renders borderless multi-part animation with mix-blend-mode: screen.",
+    "Settings persist to SQLite settings table and update telemetry cadence / CLI overrides.",
+    "tsc --noEmit, vite build, node --test, and live Electron launch pass."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/balthasar/TASK-004-impl.md"
+}

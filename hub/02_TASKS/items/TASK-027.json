@@ -1,0 +1,16 @@
+{
+  "id": "TASK-027",
+  "title": "Implement Live Agent Session Bridge connecting Orchestrator to Codex & OpenCode",
+  "description": "Build D:\\rohit1\\MAGI\\packages\\session-bridge\\ implementing AgentExecutor for @magi/orchestrator using @magi/codex-adapter, @magi/opencode-adapter, and @magi/git-integrator with real-time isExecuting callbacks.",
+  "assignedAgent": "MELCHIOR",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-013", "TASK-015", "TASK-016"],
+  "requiredFiles": ["packages/session-bridge/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\session-bridge\\.",
+    "Strict tsc --noEmit and node --test pass."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/melchior/TASK-027-impl.md"
+}

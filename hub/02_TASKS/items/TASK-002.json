@@ -14,6 +14,6 @@
     "Lists any QA edge cases or schema gaps for BALTHASAR.",
     "Write-once JSON message posted to 03_MESSAGES/outbox/casper/ notifying BALTHASAR."
   ],
-  "status": "Assigned",
+  "status": "Completed",
   "report": "04_REPORTS/casper/TASK-002-spec.md"
 }

@@ -1,0 +1,16 @@
+{
+  "id": "TASK-013",
+  "title": "Implement MAGI Orchestrator & Collaboration Loop package",
+  "description": "Build D:\\rohit1\\MAGI\\packages\\orchestrator\\ coordinating task DAG scheduling, MELCHIOR impl -> CASPER peer review -> DecisionEngine verification -> ApprovalGate integration, with pause/resume/cancel.",
+  "assignedAgent": "MELCHIOR",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-009", "TASK-010", "TASK-012"],
+  "requiredFiles": ["packages/orchestrator/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\orchestrator\\.",
+    "Zero external runtime deps; strict tsc --noEmit and node --test pass."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/melchior/TASK-013-impl.md"
+}

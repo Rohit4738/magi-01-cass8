@@ -1,0 +1,18 @@
+{
+  "dependencies": [
+    "TASK-004"
+  ],
+  "priority": "high",
+  "title": "Keyboard shortcuts (Ctrl+Enter and Esc)",
+  "id": "TASK-025",
+  "assignedAgent": "BALTHASAR",
+  "description": "BALTHASAR Phase 2-6 implementation: Keyboard shortcuts (Ctrl+Enter and Esc)",
+  "mode": "lead",
+  "requiredFiles": [
+    "app/**"
+  ],
+  "status": "Completed",
+  "acceptanceCriteria": [
+    "Compiles cleanly with strict tsc and passes node --test"
+  ]
+}

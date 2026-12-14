@@ -1,0 +1,16 @@
+{
+  "id": "TASK-009",
+  "title": "Implement Phase 3 Prompt & Task-Plan Intelligence package",
+  "description": "Build BalthasarHandoffPacket generator, Plan JSON/DAG/overlap validator, and selective context-slice builder in D:\\rohit1\\MAGI\\packages\\planner\\.",
+  "assignedAgent": "MELCHIOR",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-004", "TASK-007"],
+  "requiredFiles": ["packages/planner/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\planner\\.",
+    "Strict tsc --noEmit and node --test pass."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/melchior/TASK-009-impl.md"
+}

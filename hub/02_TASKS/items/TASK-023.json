@@ -1,0 +1,18 @@
+{
+  "dependencies": [
+    "TASK-004"
+  ],
+  "priority": "high",
+  "title": "Selective context slicer within token budget",
+  "id": "TASK-023",
+  "assignedAgent": "BALTHASAR",
+  "description": "BALTHASAR Phase 2-6 implementation: Selective context slicer within token budget",
+  "mode": "lead",
+  "requiredFiles": [
+    "app/**"
+  ],
+  "status": "Completed",
+  "acceptanceCriteria": [
+    "Compiles cleanly with strict tsc and passes node --test"
+  ]
+}

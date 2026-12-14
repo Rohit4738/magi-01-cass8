@@ -16,6 +16,8 @@ export interface GitOverview {
   currentBranch: string | null;
   worktrees: WorktreeInfo[];
   dirtyCount: number;
+  changedFiles: string[];
+  recentCommits: string[];
 }
 
 async function runGit(cwd: string, args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
@@ -54,27 +56,31 @@ export function parseWorktreePorcelain(output: string): WorktreeInfo[] {
 
 export async function getGitOverview(repoRoot: string): Promise<GitOverview> {
   if (!fs.existsSync(repoRoot)) {
-    return { isGitRepo: false, currentBranch: null, worktrees: [], dirtyCount: 0 };
+    return { isGitRepo: false, currentBranch: null, worktrees: [], dirtyCount: 0, changedFiles: [], recentCommits: [] };
   }
 
   const check = await runGit(repoRoot, ['rev-parse', '--is-inside-work-tree']);
   if (!check.ok || check.stdout !== 'true') {
-    return { isGitRepo: false, currentBranch: null, worktrees: [], dirtyCount: 0 };
+    return { isGitRepo: false, currentBranch: null, worktrees: [], dirtyCount: 0, changedFiles: [], recentCommits: [] };
   }
 
-  const [branchRes, wtRes, statusRes] = await Promise.all([
+  const [branchRes, wtRes, statusRes, logRes] = await Promise.all([
     runGit(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD']),
     runGit(repoRoot, ['worktree', 'list', '--porcelain']),
-    runGit(repoRoot, ['status', '--short'])
+    runGit(repoRoot, ['status', '--short']),
+    runGit(repoRoot, ['log', '-n', '5', '--oneline'])
   ]);
 
-  const dirtyCount = statusRes.ok && statusRes.stdout ? statusRes.stdout.split(/\r?\n/).length : 0;
+  const changedFiles = statusRes.ok && statusRes.stdout ? statusRes.stdout.split(/\r?\n/).slice(0, 12) : [];
+  const recentCommits = logRes.ok && logRes.stdout ? logRes.stdout.split(/\r?\n/) : [];
 
   return {
     isGitRepo: true,
     currentBranch: branchRes.ok ? branchRes.stdout : null,
     worktrees: wtRes.ok ? parseWorktreePorcelain(wtRes.stdout) : [],
-    dirtyCount
+    dirtyCount: statusRes.ok && statusRes.stdout ? statusRes.stdout.split(/\r?\n/).length : 0,
+    changedFiles,
+    recentCommits
   };
 }
 

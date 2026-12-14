@@ -1,0 +1,16 @@
+{
+  "id": "TASK-008",
+  "title": "QA & security review of codex-adapter and magi-hub-mcp",
+  "description": "Read-only plan-mode QA & security review of packages/codex-adapter and packages/magi-hub-mcp.",
+  "assignedAgent": "CASPER",
+  "mode": "plan",
+  "priority": "high",
+  "dependencies": ["TASK-006", "TASK-007"],
+  "requiredFiles": ["04_REPORTS/casper/TASK-008-qa-review.md"],
+  "acceptanceCriteria": [
+    "Review written only to 04_REPORTS/casper/TASK-008-qa-review.md.",
+    "Covers token auth, secret redaction, path traversal, Approval Gate safety, and top 5 findings."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/casper/TASK-008-qa-review.md"
+}

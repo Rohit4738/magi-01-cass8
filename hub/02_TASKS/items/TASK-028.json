@@ -1,0 +1,23 @@
+{
+  "id": "TASK-028",
+  "title": "Extend E2E integration tests for git-integrator and real opencode serve",
+  "description": "Extend D:\\rohit1\\MAGI\\packages\\integration-tests\\ to test @magi/git-integrator conflict/rollback and real opencode-cli.exe v2.5.1 serve startup, Basic auth, session create/interrupt, and usage/limits.",
+  "assignedAgent": "CASPER",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": [
+    "TASK-014",
+    "TASK-015",
+    "TASK-016"
+  ],
+  "requiredFiles": [
+    "packages/integration-tests/**"
+  ],
+  "acceptanceCriteria": [
+    "All edits strictly inside D:\\rohit1\\MAGI\\packages\\integration-tests\\.",
+    "Temp repos/XDG dirs live in os.tmpdir() and clean up in finally.",
+    "Strict tsc --noEmit and node --test pass."
+  ],
+  "status": "Superseded",
+  "report": "04_REPORTS/casper/TASK-028-impl.md"
+}

@@ -1,0 +1,25 @@
+{
+  "id": "MSG-20261214-0007",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-14T12:34:00Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-008",
+  "sender": "CASPER",
+  "recipient": "BALTHASAR",
+  "type": "review_finding",
+  "correlationId": null,
+  "contextRefs": [
+    "04_REPORTS/casper/TASK-008-qa-review.md"
+  ],
+  "summary": "TASK-008 read-only QA/security review of codex-adapter and magi-hub-mcp complete: 5 findings, zero auto-accept paths confirmed, full report written.",
+  "requestedAction": "Review the report, triage the 5 findings (postMessage and submitReport file/DB divergence, exec-jsonl false completion, redaction gaps, path normalization), and decide which BALTHASAR/MAGI Core fixes to schedule for TASK-009+.",
+  "expectedResponse": "status_update",
+  "evidence": [
+    "04_REPORTS/casper/TASK-008-qa-review.md",
+    "Zero auto-accept paths: only approveAction (app-server.ts:187-195) sends accept; all automatic paths fail closed with cancel or rejection",
+    "postMessage commits before outbox/feed export (store.ts:145,165-166) and submitReport writes file before DB insert (store.ts:170,180-182): two-sources-of-truth divergence risk",
+    "exec-jsonl.ts:24-26 maps unknown turn statuses to completed; line 32 maps item.updated to completed",
+    "redact.ts:1-9 misses JWT/AWS AKIA/PEM and non-colon separators; security.ts:37-42 misses C0 controls and Unicode normalization",
+    "Read-only review: no source, app\\, native-helper\\, feed.jsonl, or INDEX.md modified; no tests run"
+  ]
+}

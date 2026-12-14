@@ -96,6 +96,8 @@ export interface AgentUnitState {
   quotaDetail: string;
   activeTaskId: string | null;
   activeTaskTitle: string | null;
+  activeTaskStatus: string | null;
+  isExecuting: boolean;
   binary: BinaryStatus | null;
 }
 
@@ -104,6 +106,37 @@ export interface GitStatusSummary {
   currentBranch: string | null;
   worktreeCount: number;
   dirtyCount: number;
+  changedFiles: string[];
+  recentCommits: string[];
+}
+
+export interface ApprovalItem {
+  id: string;
+  projectId: string;
+  taskId: string;
+  agent: string;
+  kind: 'commandExecution' | 'fileChange' | 'gitMerge' | 'gitWorktree' | 'dependencyInstall' | 'destructiveAction';
+  summary: string;
+  status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'CANCELLED';
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface AuditEntry {
+  id: number;
+  ts: string;
+  actor: string;
+  action: string;
+  detail: string;
+}
+
+export interface MagiSettings {
+  bootSplashEnabled: boolean;
+  telemetryIntervalMs: number;
+  openCodeDefaultMode: 'plan' | 'build';
+  openCodeCliOverride: string;
+  codexCliOverride: string;
+  antigravityMode: 'handoff' | 'sdk';
 }
 
 export interface MagiSnapshot {
@@ -112,6 +145,9 @@ export interface MagiSnapshot {
   projects: ProjectRecord[];
   activeProjectId: string | null;
   prompts: PromptRecord[];
+  approvals: ApprovalItem[];
+  auditLog: AuditEntry[];
+  settings: MagiSettings;
   tasks: HubTask[];
   messages: HubMessage[];
   reports: HubReportSummary[];
@@ -119,5 +155,8 @@ export interface MagiSnapshot {
   toolchains: BinaryStatus[];
   telemetry: SystemTelemetry;
   git: GitStatusSummary;
+  openCodeRunning: boolean;
+  mcpHub: { running: boolean; url: string | null; port: number | null };
+  dbHealth: string;
   lastRefreshedAt: string;
 }

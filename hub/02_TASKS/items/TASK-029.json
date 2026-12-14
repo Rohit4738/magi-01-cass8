@@ -1,0 +1,16 @@
+{
+  "id": "TASK-029",
+  "title": "Final E2E integration check & Release QA Sign-Off",
+  "description": "Finish git-integrator + live opencode serve integration tests in packages/integration-tests/ and post final Release QA Sign-Off report.",
+  "assignedAgent": "CASPER",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-027"],
+  "requiredFiles": ["packages/integration-tests/**", "04_REPORTS/casper/FINAL-QA-SIGNOFF.md"],
+  "acceptanceCriteria": [
+    "All integration tests pass cleanly with zero stray temp files.",
+    "Final QA sign-off written to 04_REPORTS/casper/FINAL-QA-SIGNOFF.md."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/casper/FINAL-QA-SIGNOFF.md"
+}
