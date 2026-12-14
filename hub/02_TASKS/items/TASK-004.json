@@ -1,0 +1,18 @@
+{
+  "id": "TASK-004",
+  "title": "Scaffold MAGI Electron + React + TS desktop app, SQLite store, hub sync & binary detector",
+  "description": "Build Phase 1 foundation in D:\\rohit1\\MAGI\\app\\ with Electron 35, React 19, TypeScript, node:sqlite (WAL), real hub reader, real local binary detector, and Evangelion-inspired MAGI Command Center UI.",
+  "assignedAgent": "BALTHASAR",
+  "mode": "lead",
+  "priority": "high",
+  "dependencies": ["TASK-002", "TASK-003"],
+  "requiredFiles": ["app/**"],
+  "acceptanceCriteria": [
+    "Electron 35 + React + TS compiles cleanly (tsc + vite build).",
+    "SQLite WAL database created inside D:\\rohit1\\MAGI\\hub\\.magi-runtime\\magi.db.",
+    "Real hub tasks, messages, and reports display live without simulated data.",
+    "Real binary detection checks Antigravity, OpenCode, Codex, Git, Node, Rust, and Win32 helper."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/balthasar/TASK-004-impl.md"
+}

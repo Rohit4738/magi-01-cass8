@@ -1,0 +1,11 @@
+{
+  "name": "@magi/hub-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Single-writer localhost MCP server for MAGI coordination",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts"
+  }
+}

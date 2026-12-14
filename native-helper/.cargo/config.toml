@@ -1,0 +1,6 @@
+[build]
+target-dir = "target"
+
+[target.x86_64-pc-windows-gnu]
+linker = "target/toolchains/llvm-mingw-20261202-ucrt-x86_64/bin/x86_64-w64-mingw32-clang.exe"
+rustflags = ["-L", "native=target/toolchains/gcc-shim"]

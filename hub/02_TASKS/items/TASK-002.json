@@ -1,0 +1,19 @@
+{
+  "id": "TASK-002",
+  "title": "Specify Win32 Job Object + Hardware Telemetry helper & OpenCode quota-signal contract",
+  "description": "Read-only research & QA spec (OpenCode plan mode). Define the minimal JSON stdin/stdout protocol for the Rust Win32 helper (process job objects + CPU/RAM/GPU/VRAM sampling for RTX 3050 Laptop + iGPU), and define exactly which real OpenCode v2.5.1 signals (usage/cost/context/rate-limit errors) should trigger MAGI's flashing-red warning vs solid-red depleted state.",
+  "assignedAgent": "CASPER",
+  "mode": "plan",
+  "priority": "high",
+  "dependencies": ["TASK-001"],
+  "requiredFiles": ["04_REPORTS/casper/TASK-002-spec.md"],
+  "acceptanceCriteria": [
+    "Report written only to 04_REPORTS/casper/TASK-002-spec.md (no code edits outside hub reports/outbox).",
+    "Includes concise JSON IPC schema for spawning inside Job Object, graceful interrupt, TerminateJobObject, and telemetry tick.",
+    "Maps real OpenCode v2.5.1 fields/errors to NORMAL, QUOTA_WARNING (flash red), and DEPLETED (splat red), explicitly noting anything unavailable (N/A).",
+    "Lists any QA edge cases or schema gaps for BALTHASAR.",
+    "Write-once JSON message posted to 03_MESSAGES/outbox/casper/ notifying BALTHASAR."
+  ],
+  "status": "Assigned",
+  "report": "04_REPORTS/casper/TASK-002-spec.md"
+}

@@ -1,0 +1,22 @@
+[package]
+name = "magi-helper"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.80"
+description = "MAGI native helper: Win32 Job Objects + NDJSON protocol + hardware telemetry"
+license = "MIT"
+
+[lib]
+name = "magi_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "magi-win32-helper"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

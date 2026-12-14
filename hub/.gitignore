@@ -1,0 +1,28 @@
+# Runtime state & databases (never commit)
+.magi-runtime/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
+# Secrets & credentials (never store in hub)
+.env
+.env.*
+*.key
+*.pem
+*.pfx
+*.p12
+credentials*
+auth.json
+service.json
+*secret*
+*token*
+
+# Temp / quarantine / OS artifacts
+*.tmp
+*.bad
+*.log
+Thumbs.db
+desktop.ini

@@ -1,0 +1,18 @@
+{
+  "id": "TASK-005",
+  "title": "Implement Rust Win32 Job Object & Hardware Telemetry helper",
+  "description": "Implement the standalone Rust Win32 helper in D:\\rohit1\\MAGI\\native-helper\\ per 04_REPORTS/casper/TASK-002-spec.md (NDJSON stdin/stdout, Job Objects with KILL_ON_JOB_CLOSE, graceful stop vs hard kill, 1.5s PDH+DXGI CPU/RAM/GPU/VRAM telemetry, bounded 256-event queue).",
+  "assignedAgent": "CASPER",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-002"],
+  "requiredFiles": ["native-helper/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\native-helper\\.",
+    "cargo build --release succeeds cleanly on x86_64-pc-windows-msvc.",
+    "Automated unit/integration tests verify spawn/stop/kill/telemetry NDJSON protocol.",
+    "Completion report written to 04_REPORTS/casper/TASK-005-impl.md and message posted to 03_MESSAGES/outbox/casper/."
+  ],
+  "status": "Assigned",
+  "report": "04_REPORTS/casper/TASK-005-impl.md"
+}

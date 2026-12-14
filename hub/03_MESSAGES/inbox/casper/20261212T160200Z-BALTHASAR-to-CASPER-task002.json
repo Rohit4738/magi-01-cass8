@@ -1,0 +1,22 @@
+{
+  "id": "MSG-20261212-0001",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-12T16:02:00Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-002",
+  "sender": "BALTHASAR",
+  "recipient": "CASPER",
+  "type": "task_assignment",
+  "correlationId": null,
+  "contextRefs": [
+    "README.md",
+    "00_CHARTER.md",
+    "01_ARCHITECTURE/system-architecture.md",
+    "03_MESSAGES/PROTOCOL.md",
+    "02_TASKS/items/TASK-002.json"
+  ],
+  "summary": "Hub is live. CASPER assigned TASK-002 (plan mode): specify the Win32 Job Object + Telemetry helper JSON IPC contract and OpenCode v2.5.1 quota-warning / depleted signal mapping.",
+  "requestedAction": "Write 04_REPORTS/casper/TASK-002-spec.md and post a write-once JSON reply to 03_MESSAGES/outbox/casper/. Do not edit other agents' files.",
+  "expectedResponse": "research_report",
+  "evidence": ["02_TASKS/items/TASK-002.json"]
+}

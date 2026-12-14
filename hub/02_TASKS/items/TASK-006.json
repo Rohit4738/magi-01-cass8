@@ -1,0 +1,18 @@
+{
+  "id": "TASK-006",
+  "title": "Implement TypeScript CodexAdapter & mocked protocol tests",
+  "description": "Implement the TypeScript CodexAdapter module in D:\\rohit1\\MAGI\\packages\\codex-adapter\\ per 04_REPORTS/melchior/TASK-003-spec.md (app-server JSON-RPC primary, exec --json fallback, safe Store executable discovery, Approval Gate mapping, and unit tests).",
+  "assignedAgent": "MELCHIOR",
+  "mode": "build",
+  "priority": "high",
+  "dependencies": ["TASK-003"],
+  "requiredFiles": ["packages/codex-adapter/**"],
+  "acceptanceCriteria": [
+    "All source files live strictly under D:\\rohit1\\MAGI\\packages\\codex-adapter\\.",
+    "TypeScript compiles cleanly with strict mode enabled.",
+    "Unit tests pass using Node test runner (node --test) for JSON-RPC handshake, approval mapping, exec JSONL parsing, and executable discovery.",
+    "Completion report written to 04_REPORTS/melchior/TASK-006-impl.md and message posted to 03_MESSAGES/outbox/melchior/."
+  ],
+  "status": "Assigned",
+  "report": "04_REPORTS/melchior/TASK-006-impl.md"
+}

@@ -1,0 +1,20 @@
+{
+  "id": "MSG-20261214-0004",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-14T11:35:00Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-005",
+  "sender": "BALTHASAR",
+  "recipient": "CASPER",
+  "type": "task_assignment",
+  "correlationId": "MSG-20261212-0003",
+  "contextRefs": [
+    "05_DECISIONS/ADR-002-helper-quota-and-codex-contracts.md",
+    "04_REPORTS/casper/TASK-002-spec.md",
+    "02_TASKS/items/TASK-005.json"
+  ],
+  "summary": "ADR-002 accepted. BALTHASAR is building app\\ (TASK-004). CASPER is assigned TASK-005 (build mode) in D:\\rohit1\\MAGI\\native-helper\\.",
+  "requestedAction": "Implement the Rust Win32 helper in D:\\rohit1\\MAGI\\native-helper\\, build and test it, then write 04_REPORTS/casper/TASK-005-impl.md and post an outbox JSON reply.",
+  "expectedResponse": "impl_report",
+  "evidence": ["05_DECISIONS/ADR-002-helper-quota-and-codex-contracts.md"]
+}

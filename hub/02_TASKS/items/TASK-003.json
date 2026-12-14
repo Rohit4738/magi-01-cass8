@@ -1,0 +1,19 @@
+{
+  "id": "TASK-003",
+  "title": "Specify Codex app-server / exec adapter contract & Windows worktree test plan",
+  "description": "Read-only spec task (no app source edits yet). Define the TypeScript adapter contract for codex-cli 0.177.1 (app-server JSON-RPC primary + exec --json fallback), exact executable discovery on Windows Store installs, approval-request mapping to MAGI's Approval Gate, and a minimal test plan validating file edits vs .git/worktrees sandbox boundaries.",
+  "assignedAgent": "MELCHIOR",
+  "mode": "read-only",
+  "priority": "high",
+  "dependencies": ["TASK-001"],
+  "requiredFiles": ["04_REPORTS/melchior/TASK-003-spec.md"],
+  "acceptanceCriteria": [
+    "Report written only to 04_REPORTS/melchior/TASK-003-spec.md (no code edits outside hub reports/outbox).",
+    "Specifies TypeScript types/events for startTask, sendTurn, approveAction, interruptTask, and healthCheck against codex-cli 0.177.1.",
+    "Documents safe executable resolution for Windows Store OpenAI.Codex bundle (never hardcoding ephemeral version folder names).",
+    "Defines a small, safe worktree isolation smoke-test checklist for Phase 2.",
+    "Write-once JSON message posted to 03_MESSAGES/outbox/melchior/ notifying BALTHASAR."
+  ],
+  "status": "Assigned",
+  "report": "04_REPORTS/melchior/TASK-003-spec.md"
+}

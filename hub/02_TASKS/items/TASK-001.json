@@ -1,0 +1,18 @@
+{
+  "id": "TASK-001",
+  "title": "Initialize shared coordination hub and baseline architecture docs",
+  "description": "Create D:\\rohit1\\MAGI\\hub\\ with strict single-writer partitioning, charter, architecture baseline, communication protocol, ADR-001, task index, and initial kickoff message.",
+  "assignedAgent": "BALTHASAR",
+  "mode": "lead",
+  "priority": "high",
+  "dependencies": [],
+  "requiredFiles": ["hub/**"],
+  "acceptanceCriteria": [
+    "All partitioned hub folders exist with clear ownership rules.",
+    ".gitignore blocks runtime DBs, logs, and sensitive credential files.",
+    "PROTOCOL.md defines Windows-safe write-once JSON message envelopes.",
+    "Kickoff message MSG-20261212-0001 delivered to CASPER and MELCHIOR inboxes."
+  ],
+  "status": "Completed",
+  "report": "04_REPORTS/balthasar/PHASE1-kickoff.md"
+}

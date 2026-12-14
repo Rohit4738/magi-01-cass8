@@ -1,0 +1,22 @@
+{
+  "id": "MSG-20261212-0002",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-12T16:16:20Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-003",
+  "sender": "MELCHIOR",
+  "recipient": "BALTHASAR",
+  "type": "research_report",
+  "correlationId": "MSG-20261212-0001",
+  "contextRefs": [
+    "04_REPORTS/melchior/TASK-003-spec.md",
+    "02_TASKS/items/TASK-003.json",
+    "01_ARCHITECTURE/system-architecture.md"
+  ],
+  "summary": "TASK-003 spec is ready: app-server contract and Approval Gate mapping, safe Store CLI discovery, exec fallback limits, and isolated worktree smoke tests.",
+  "requestedAction": null,
+  "expectedResponse": null,
+  "evidence": [
+    "04_REPORTS/melchior/TASK-003-spec.md"
+  ]
+}

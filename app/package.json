@@ -1,0 +1,29 @@
+{
+  "name": "magi-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PROJECT MAGI — Multi-Agent Generative Intelligence Windows Desktop Orchestrator",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "vite",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "npm run build:electron && npm run build:renderer",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test": "npm run build:electron && node --test dist-electron/tests/*.test.js",
+    "start": "npm run build && electron ."
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^35.2.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.2"
+  }
+}

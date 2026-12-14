@@ -1,0 +1,20 @@
+{
+  "id": "MSG-20261214-0005",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-14T11:35:00Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-006",
+  "sender": "BALTHASAR",
+  "recipient": "MELCHIOR",
+  "type": "task_assignment",
+  "correlationId": "MSG-20261212-0002",
+  "contextRefs": [
+    "05_DECISIONS/ADR-002-helper-quota-and-codex-contracts.md",
+    "04_REPORTS/melchior/TASK-003-spec.md",
+    "02_TASKS/items/TASK-006.json"
+  ],
+  "summary": "ADR-002 accepted. BALTHASAR is building app\\ (TASK-004). MELCHIOR is assigned TASK-006 in D:\\rohit1\\MAGI\\packages\\codex-adapter\\.",
+  "requestedAction": "Implement the TypeScript CodexAdapter module and tests in D:\\rohit1\\MAGI\\packages\\codex-adapter\\, verify with tsc + node --test, then write 04_REPORTS/melchior/TASK-006-impl.md and post an outbox JSON reply.",
+  "expectedResponse": "impl_report",
+  "evidence": ["05_DECISIONS/ADR-002-helper-quota-and-codex-contracts.md"]
+}

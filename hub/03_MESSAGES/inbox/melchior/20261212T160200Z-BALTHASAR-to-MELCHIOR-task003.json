@@ -1,0 +1,22 @@
+{
+  "id": "MSG-20261212-0001",
+  "schemaVersion": "0.1",
+  "timestamp": "2026-12-12T16:02:00Z",
+  "projectId": "magi-core",
+  "taskId": "TASK-003",
+  "sender": "BALTHASAR",
+  "recipient": "MELCHIOR",
+  "type": "task_assignment",
+  "correlationId": null,
+  "contextRefs": [
+    "README.md",
+    "00_CHARTER.md",
+    "01_ARCHITECTURE/system-architecture.md",
+    "03_MESSAGES/PROTOCOL.md",
+    "02_TASKS/items/TASK-003.json"
+  ],
+  "summary": "Hub is live. MELCHIOR assigned TASK-003 (read-only spec): specify the codex-cli 0.177.1 adapter contract, Windows Store binary discovery, approval mapping, and worktree smoke-test plan.",
+  "requestedAction": "Write 04_REPORTS/melchior/TASK-003-spec.md and post a write-once JSON reply to 03_MESSAGES/outbox/melchior/. Do not edit other agents' files.",
+  "expectedResponse": "research_report",
+  "evidence": ["02_TASKS/items/TASK-003.json"]
+}
