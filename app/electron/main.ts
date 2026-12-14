@@ -1,13 +1,23 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, shell } from 'electron';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WorkspaceActivityTracker } from './activityTracker';
+import { CodexRunner } from './adapters/codexRunner';
 import { OpenCodeAdapter } from './adapters/opencodeAdapter';
 import { buildTaskContextSlice } from './contextSlicer';
 import { MagiDatabase } from './database';
 import { detectEnvironment } from './detector';
 import { createTaskWorktree, getGitOverview } from './gitManager';
-import { readHubMessages, readHubReportContent, readHubReports, readHubTasks, updateHubTask } from './hubSync';
+import {
+  ensureHubInitialized,
+  readHubMessages,
+  readHubReportContent,
+  readHubReports,
+  readHubTasks,
+  recordAgentExchange,
+  updateHubTask
+} from './hubSync';
 import { HubMcpHost } from './mcpHost';
 import { buildBalthasarHandoffPacket, validateBalthasarPlan } from './plannerBridge';
 import { getTelemetrySample } from './sysmon';
@@ -28,9 +38,13 @@ let mainWindow: BrowserWindow | null = null;
 let db: MagiDatabase | null = null;
 let helperClient: Win32HelperClient | null = null;
 let openCodeAdapter: OpenCodeAdapter | null = null;
+let codexRunner: CodexRunner | null = null;
 let mcpHost: HubMcpHost | null = null;
+let mcpHostHubRoot: string | null = null;
 let activityTracker: WorkspaceActivityTracker | null = null;
 let hubWatchers: fs.FSWatcher[] = [];
+let watchedHubRoot: string | null = null;
+let watchTimer: NodeJS.Timeout | null = null;
 let activeProjectId: string | null = null;
 let cachedEnv: Awaited<ReturnType<typeof detectEnvironment>> | null = null;
 
@@ -47,15 +61,77 @@ if (!singleLock) {
   });
 }
 
-function getActiveHubRoot(): string {
-  if (!db) return DEFAULT_HUB_ROOT;
+function getActiveProjectRecord() {
+  if (!db) return undefined;
   const projects = db.listProjects();
   const active = projects.find((p) => p.id === activeProjectId) ?? projects[0];
-  if (active) {
-    activeProjectId = active.id;
-    return active.hubPath;
+  if (active) activeProjectId = active.id;
+  return active;
+}
+
+function getActiveHubRoot(): string {
+  return getActiveProjectRecord()?.hubPath ?? DEFAULT_HUB_ROOT;
+}
+
+function pushSnapshotToRenderer(): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    void buildSnapshot(false).then((snap) => mainWindow?.webContents.send('magi:snapshot-updated', snap));
   }
-  return DEFAULT_HUB_ROOT;
+}
+
+function scheduleSnapshotPush(): void {
+  if (watchTimer) clearTimeout(watchTimer);
+  watchTimer = setTimeout(pushSnapshotToRenderer, 150);
+}
+
+async function bindActiveProjectHub(forceRebind = false): Promise<void> {
+  const active = getActiveProjectRecord();
+  const hubRoot = active?.hubPath ?? DEFAULT_HUB_ROOT;
+  const magiRoot = path.dirname(hubRoot);
+  if (active) {
+    ensureHubInitialized(hubRoot, active.name, active.rootPath);
+  }
+
+  if (mcpHost && mcpHostHubRoot && mcpHostHubRoot !== hubRoot) {
+    const wasRunning = mcpHost.getStatus().running;
+    mcpHost.stop();
+    mcpHost = null;
+    mcpHostHubRoot = null;
+    if (wasRunning && db) {
+      mcpHost = new HubMcpHost(magiRoot, hubRoot, db.dbPath);
+      mcpHostHubRoot = hubRoot;
+      try {
+        await mcpHost.start();
+      } catch (err) {
+        db.logAudit('SYSTEM', 'MCP_HUB_ERR', err instanceof Error ? err.message : 'MCP rebind failed');
+      }
+    }
+  }
+
+  if (watchedHubRoot === hubRoot && !forceRebind) return;
+  watchedHubRoot = hubRoot;
+
+  for (const w of hubWatchers) w.close();
+  hubWatchers = [];
+  activityTracker?.stop();
+
+  for (const rel of [
+    path.join('02_TASKS', 'items'),
+    path.join('03_MESSAGES', 'outbox', 'casper'),
+    path.join('03_MESSAGES', 'outbox', 'melchior'),
+    path.join('03_MESSAGES', 'outbox', 'balthasar'),
+    path.join('04_REPORTS', 'casper'),
+    path.join('04_REPORTS', 'melchior'),
+    path.join('04_REPORTS', 'balthasar')
+  ]) {
+    const watchDir = path.join(hubRoot, rel);
+    if (fs.existsSync(watchDir)) {
+      hubWatchers.push(fs.watch(watchDir, scheduleSnapshotPush));
+    }
+  }
+
+  activityTracker = new WorkspaceActivityTracker(12_000);
+  activityTracker.start(magiRoot, scheduleSnapshotPush);
 }
 
 async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
@@ -128,7 +204,7 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       activeTaskId: mTask?.id ?? null,
       activeTaskTitle: mTask?.title ?? null,
       activeTaskStatus: mTask?.status ?? null,
-      isExecuting: Boolean(activityTracker?.isRecentlyActive('MELCHIOR')),
+      isExecuting: Boolean(codexRunner?.isExecuting() || activityTracker?.isRecentlyActive('MELCHIOR')),
       binary: cachedEnv.melchior
     },
     {
@@ -233,16 +309,18 @@ app.whenReady().then(() => {
 
   ipcMain.handle('magi:get-snapshot', () => buildSnapshot(false));
   ipcMain.handle('magi:refresh', () => buildSnapshot(true));
-  ipcMain.handle('magi:create-project', (_evt, payload: { name: string; rootPath: string }) => {
+  ipcMain.handle('magi:create-project', async (_evt, payload: { name: string; rootPath: string }) => {
     if (!db) throw new Error('DB missing');
     const created = db.createProject(payload.name, payload.rootPath);
     activeProjectId = created.id;
+    await bindActiveProjectHub(true);
     return buildSnapshot(false);
   });
-  ipcMain.handle('magi:select-project', (_evt, projectId: string) => {
+  ipcMain.handle('magi:select-project', async (_evt, projectId: string) => {
     if (!db) throw new Error('DB missing');
     db.touchProject(projectId);
     activeProjectId = projectId;
+    await bindActiveProjectHub(true);
     return buildSnapshot(false);
   });
   ipcMain.handle('magi:submit-prompt', (_evt, originalPrompt: string) => {
@@ -366,6 +444,7 @@ app.whenReady().then(() => {
     }
   );
   ipcMain.handle('magi:toggle-opencode', async () => {
+    if (!cachedEnv) await buildSnapshot(true);
     const cliPath = cachedEnv?.casper.path;
     if (openCodeAdapter?.isRunning()) {
       openCodeAdapter.stopServer();
@@ -382,16 +461,18 @@ app.whenReady().then(() => {
   ipcMain.handle(
     'magi:run-opencode-prompt',
     async (_evt, payload: { title: string; prompt: string; mode?: 'plan' | 'build' }) => {
+      if (!cachedEnv) await buildSnapshot(true);
       if (!openCodeAdapter?.isRunning()) {
-        const snapshot = await buildSnapshot(false);
-        return { ok: false, error: 'Start OpenCode server first', snapshot };
-      }
-      const magiRoot = path.dirname(getActiveHubRoot());
-      const pushNow = () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          void buildSnapshot(false).then((snap) => mainWindow?.webContents.send('magi:snapshot-updated', snap));
+        if (!cachedEnv?.casper.path) {
+          const snapshot = await buildSnapshot(false);
+          return { ok: false, error: 'OpenCode CLI not found on this machine', snapshot };
         }
-      };
+        openCodeAdapter = new OpenCodeAdapter(cachedEnv.casper.path);
+        await openCodeAdapter.startServer();
+      }
+      const active = getActiveProjectRecord();
+      const hubRoot = getActiveHubRoot();
+      const magiRoot = path.dirname(hubRoot);
 
       try {
         db?.logAudit('CASPER', 'OPENCODE_RUN_START', payload.title);
@@ -401,12 +482,35 @@ app.whenReady().then(() => {
           mode: payload.mode ?? 'plan',
           prompt: payload.prompt
         });
-        pushNow(); // Immediately show CASPER-3 blinking while real turn executes
+        pushSnapshotToRenderer();
         const res = await runPromise;
         await openCodeAdapter.pollQuota(magiRoot);
+
+        const ok = res.status >= 200 && res.status < 300;
+        let reportPath: string | undefined;
+        if (ok) {
+          reportPath = recordAgentExchange(hubRoot, {
+            projectId: active?.id ?? 'MAGI',
+            taskId: payload.title.slice(0, 32) || 'CASPER-RUN',
+            sender: 'CASPER',
+            recipient: 'BALTHASAR',
+            type: 'OPENCODE_RUN',
+            summary: (res.responseText || `OpenCode session ${res.sessionId} completed (HTTP ${res.status})`).slice(0, 220),
+            reportTitle: `CASPER Run: ${payload.title}`,
+            reportBody: res.responseText || `(Session ${res.sessionId} completed with HTTP ${res.status})`
+          });
+        }
         db?.logAudit('CASPER', 'OPENCODE_RUN_DONE', `Session ${res.sessionId} (HTTP ${res.status})`);
         const snapshot = await buildSnapshot(false);
-        return { ok: res.status >= 200 && res.status < 300, sessionId: res.sessionId, status: res.status, snapshot };
+        return {
+          ok,
+          sessionId: res.sessionId,
+          status: res.status,
+          responseText: res.responseText,
+          reportPath,
+          error: ok ? undefined : `OpenCode returned HTTP ${res.status}`,
+          snapshot
+        };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'OpenCode run failed';
         db?.logAudit('CASPER', 'OPENCODE_RUN_ERR', msg);
@@ -415,11 +519,100 @@ app.whenReady().then(() => {
       }
     }
   );
+  ipcMain.handle('magi:run-codex-prompt', async (_evt, payload: { title: string; prompt: string }) => {
+    if (!cachedEnv) await buildSnapshot(true);
+    const cliPath = cachedEnv?.melchior.path;
+    if (!cliPath) {
+      const snapshot = await buildSnapshot(false);
+      return { ok: false, error: 'Codex CLI not resolved on this machine', snapshot };
+    }
+    const active = getActiveProjectRecord();
+    const hubRoot = getActiveHubRoot();
+    const magiRoot = path.dirname(hubRoot);
+    codexRunner = new CodexRunner(cliPath);
+
+    try {
+      db?.logAudit('MELCHIOR', 'CODEX_RUN_START', payload.title);
+      const runPromise = codexRunner.runPrompt(magiRoot, payload.prompt);
+      pushSnapshotToRenderer();
+      const res = await runPromise;
+
+      let reportPath: string | undefined;
+      if (res.ok || res.outputText) {
+        reportPath = recordAgentExchange(hubRoot, {
+          projectId: active?.id ?? 'MAGI',
+          taskId: payload.title.slice(0, 32) || 'MELCHIOR-RUN',
+          sender: 'MELCHIOR',
+          recipient: 'BALTHASAR',
+          type: 'IMPL_REPORT',
+          summary: (res.outputText || res.error || 'Codex run completed').slice(0, 220),
+          reportTitle: `MELCHIOR Run: ${payload.title}`,
+          reportBody: res.outputText || res.error || '(No output text)'
+        });
+      }
+      db?.logAudit(
+        'MELCHIOR',
+        res.ok ? 'CODEX_RUN_DONE' : 'CODEX_RUN_ERR',
+        res.ok ? `Codex completed (${res.eventsCount} events)` : res.error ?? 'Codex failed'
+      );
+      const snapshot = await buildSnapshot(false);
+      return { ok: res.ok, outputText: res.outputText, reportPath, error: res.error, snapshot };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Codex run failed';
+      db?.logAudit('MELCHIOR', 'CODEX_RUN_ERR', msg);
+      const snapshot = await buildSnapshot(false);
+      return { ok: false, error: msg, snapshot };
+    }
+  });
+  ipcMain.handle('magi:open-antigravity', async (_evt, promptId?: string) => {
+    if (!db) throw new Error('DB missing');
+    if (!cachedEnv) await buildSnapshot(true);
+    const active = getActiveProjectRecord();
+    if (!active) return { ok: false, note: 'No active project attached.' };
+
+    ensureHubInitialized(active.hubPath, active.name, active.rootPath);
+    let copiedPacket = false;
+    if (promptId) {
+      const prompt = db.listPrompts(active.id).find((p) => p.id === promptId);
+      if (prompt) {
+        const packet = buildBalthasarHandoffPacket(active.name, active.rootPath, prompt.originalPrompt);
+        clipboard.writeText(packet);
+        copiedPacket = true;
+      }
+    }
+
+    const agyExe = cachedEnv?.balthasar.path;
+    if (agyExe && fs.existsSync(agyExe)) {
+      spawn(agyExe, [active.rootPath], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+      db.logAudit('BALTHASAR', 'OPEN_ANTIGRAVITY', `Opened ${active.rootPath}${copiedPacket ? ' (packet copied)' : ''}`);
+      return {
+        ok: true,
+        note: copiedPacket
+          ? 'Handoff packet copied to clipboard & Antigravity launched on project workspace.'
+          : 'Antigravity launched on project workspace.'
+      };
+    }
+
+    await shell.openPath(active.rootPath);
+    return {
+      ok: true,
+      note: copiedPacket
+        ? 'Handoff packet copied & workspace folder opened (Antigravity.exe path not detected).'
+        : 'Opened project folder (Antigravity.exe path not detected).'
+    };
+  });
   ipcMain.handle('magi:toggle-mcp-hub', async () => {
     const hubRoot = getActiveHubRoot();
     const magiRoot = path.dirname(hubRoot);
+    ensureHubInitialized(hubRoot, getActiveProjectRecord()?.name ?? 'MAGI', magiRoot);
+    if (mcpHost && mcpHostHubRoot !== hubRoot) {
+      mcpHost.stop();
+      mcpHost = null;
+      mcpHostHubRoot = null;
+    }
     if (!mcpHost) {
       mcpHost = new HubMcpHost(magiRoot, hubRoot, db!.dbPath);
+      mcpHostHubRoot = hubRoot;
     }
     if (mcpHost.getStatus().running) {
       mcpHost.stop();
@@ -462,41 +655,19 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('magi:stop-all', async () => {
     openCodeAdapter?.stopServer();
+    codexRunner?.stop();
     const killed = helperClient ? await helperClient.killAll() : 0;
     db?.logAudit('USER', 'EMERGENCY_STOP_ALL', `Stop All invoked (helper=${Boolean(helperClient)}, res=${killed})`);
     return {
       stopped: killed,
       note: helperClient
-        ? 'Stopped OpenCode server & executed Win32 TerminateJobObject(all:true).'
-        : 'Stopped OpenCode server (no Win32 helper active).'
+        ? 'Stopped OpenCode/Codex & executed Win32 TerminateJobObject(all:true).'
+        : 'Stopped OpenCode/Codex (no Win32 helper active).'
     };
   });
 
   createWindow();
-
-  let watchTimer: NodeJS.Timeout | null = null;
-  const triggerHubPush = () => {
-    if (watchTimer) clearTimeout(watchTimer);
-    watchTimer = setTimeout(() => {
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        void buildSnapshot(false).then((snap) => mainWindow?.webContents.send('magi:snapshot-updated', snap));
-      }
-    }, 150);
-  };
-  for (const rel of [
-    path.join('02_TASKS', 'items'),
-    path.join('03_MESSAGES', 'outbox', 'casper'),
-    path.join('03_MESSAGES', 'outbox', 'melchior'),
-    path.join('03_MESSAGES', 'outbox', 'balthasar')
-  ]) {
-    const watchDir = path.join(DEFAULT_HUB_ROOT, rel);
-    if (fs.existsSync(watchDir)) {
-      hubWatchers.push(fs.watch(watchDir, triggerHubPush));
-    }
-  }
-
-  activityTracker = new WorkspaceActivityTracker(12_000);
-  activityTracker.start(path.dirname(DEFAULT_HUB_ROOT), triggerHubPush);
+  void bindActiveProjectHub(true);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -508,6 +679,7 @@ app.on('window-all-closed', () => {
   for (const w of hubWatchers) w.close();
   hubWatchers = [];
   mcpHost?.stop();
+  codexRunner?.stop();
   openCodeAdapter?.stopServer();
   void helperClient?.shutdown();
   db?.close();

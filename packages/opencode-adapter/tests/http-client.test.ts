@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { OpenCodeApiError, OpenCodeHttpClient } from "../src/http-client.ts";
 import { bodyOf, sendJson, withMockServer } from "./helpers.ts";
 
-const EXPECTED_AUTH = `Basic ${Buffer.from(":test-password", "utf8").toString("base64")}`;
+const EXPECTED_AUTH = `Basic ${Buffer.from("opencode:test-password", "utf8").toString("base64")}`;
 
 test("Basic auth is sent and plan/build/resume map to the documented session body", async () => {
   await withMockServer((req, res, captured) => {

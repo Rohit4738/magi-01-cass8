@@ -1,14 +1,15 @@
 {
   "name": "magi-desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "PROJECT MAGI — Multi-Agent Generative Intelligence Windows Desktop Orchestrator",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
+    "build:hub-mcp": "node ./node_modules/typescript/bin/tsc -p ../packages/magi-hub-mcp/tsconfig.build.json",
     "build:renderer": "vite build",
     "build:electron": "tsc -p tsconfig.electron.json",
-    "build": "npm run build:electron && npm run build:renderer",
+    "build": "npm run build:hub-mcp && npm run build:electron && npm run build:renderer",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "test": "npm run build:electron && node --test dist-electron/tests/*.test.js",
     "start": "npm run build && electron ."

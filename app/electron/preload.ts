@@ -21,9 +21,19 @@ export interface MagiApi {
     ok: boolean;
     sessionId?: string;
     status?: number;
+    responseText?: string;
+    reportPath?: string;
     error?: string;
     snapshot: MagiSnapshot;
   }>;
+  runCodexPrompt: (title: string, prompt: string) => Promise<{
+    ok: boolean;
+    outputText?: string;
+    reportPath?: string;
+    error?: string;
+    snapshot: MagiSnapshot;
+  }>;
+  openAntigravity: (promptId?: string) => Promise<{ ok: boolean; note: string }>;
   toggleMcpHub: () => Promise<MagiSnapshot>;
   getTaskContextSlice: (taskId: string) => Promise<string>;
   verifySystem: () => Promise<{ ok: boolean; summary: string; snapshot: MagiSnapshot }>;
@@ -49,6 +59,8 @@ const api: MagiApi = {
   updateHubTask: (taskId, patch) => ipcRenderer.invoke('magi:update-hub-task', { taskId, patch }),
   toggleOpenCodeServer: () => ipcRenderer.invoke('magi:toggle-opencode'),
   runOpenCodePrompt: (title, prompt, mode) => ipcRenderer.invoke('magi:run-opencode-prompt', { title, prompt, mode }),
+  runCodexPrompt: (title, prompt) => ipcRenderer.invoke('magi:run-codex-prompt', { title, prompt }),
+  openAntigravity: (promptId) => ipcRenderer.invoke('magi:open-antigravity', promptId),
   toggleMcpHub: () => ipcRenderer.invoke('magi:toggle-mcp-hub'),
   getTaskContextSlice: (taskId) => ipcRenderer.invoke('magi:get-context-slice', taskId),
   verifySystem: () => ipcRenderer.invoke('magi:verify-system'),

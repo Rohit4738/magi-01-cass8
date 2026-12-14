@@ -8,7 +8,15 @@ import { classifyChangedAgent } from '../activityTracker';
 import { buildTaskContextSlice } from '../contextSlicer';
 import { MagiDatabase } from '../database';
 import { parseWorktreePorcelain } from '../gitManager';
-import { readHubMessages, readHubReportContent, readHubTasks, updateHubTask } from '../hubSync';
+import {
+  ensureHubInitialized,
+  readHubMessages,
+  readHubReportContent,
+  readHubReports,
+  readHubTasks,
+  recordAgentExchange,
+  updateHubTask
+} from '../hubSync';
 import { buildBalthasarHandoffPacket, validateBalthasarPlan } from '../plannerBridge';
 import { redactSecrets } from '../redact';
 
@@ -299,4 +307,47 @@ test('classifyChangedAgent maps real file writes to BALTHASAR, MELCHIOR, or CASP
   assert.equal(classifyChangedAgent('packages/session-bridge/src/index.ts'), 'MELCHIOR');
   assert.equal(classifyChangedAgent('packages/integration-tests/tests/live.test.ts'), 'CASPER');
   assert.equal(classifyChangedAgent('app/node_modules/foo/index.js'), null);
+});
+
+test('ensureHubInitialized and recordAgentExchange create clean hub structure and persist messages/reports', () => {
+  const tmpProj = fs.mkdtempSync(path.join(os.tmpdir(), 'magi-hub-init-'));
+  const hubRoot = path.join(tmpProj, 'hub');
+  try {
+    ensureHubInitialized(hubRoot, 'BitChord PC', tmpProj);
+    const charterPath = path.join(hubRoot, '00_CHARTER.md');
+    assert.ok(fs.existsSync(charterPath));
+    assert.ok(fs.existsSync(path.join(hubRoot, '02_TASKS', 'items')));
+    assert.ok(fs.existsSync(path.join(hubRoot, '03_MESSAGES', 'outbox', 'casper')));
+    assert.ok(fs.existsSync(path.join(hubRoot, '04_REPORTS', 'melchior')));
+
+    // Preserve user edits to existing 00_CHARTER.md
+    fs.writeFileSync(charterPath, 'CUSTOM CHARTER', 'utf-8');
+    ensureHubInitialized(hubRoot, 'BitChord PC', tmpProj);
+    assert.equal(fs.readFileSync(charterPath, 'utf-8'), 'CUSTOM CHARTER');
+
+    const reportPath = recordAgentExchange(hubRoot, {
+      projectId: 'PROJ-1',
+      taskId: 'TASK-CASPER-01',
+      sender: 'CASPER',
+      recipient: 'BALTHASAR',
+      type: 'OPENCODE_RUN',
+      summary: 'Analyzed BitChord PC layout porting targets.',
+      reportTitle: 'BitChord PC Analysis',
+      reportBody: 'Found mobile player components and mapped desktop window layout.'
+    });
+
+    assert.ok(fs.existsSync(reportPath));
+    const reports = readHubReports(hubRoot);
+    assert.ok(reports.some((r) => r.fullPath === reportPath && r.agent === 'CASPER'));
+    const body = readHubReportContent(hubRoot, reportPath);
+    assert.match(body, /BitChord PC Analysis/);
+
+    const msgs = readHubMessages(hubRoot);
+    assert.equal(msgs.length, 1);
+    assert.equal(msgs[0]?.sender, 'CASPER');
+    assert.equal(msgs[0]?.recipient, 'BALTHASAR');
+    assert.match(msgs[0]?.summary ?? '', /Analyzed BitChord PC/);
+  } finally {
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+  }
 });

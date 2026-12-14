@@ -24,7 +24,7 @@ export class OpenCodeHttpClient {
   constructor(options: ClientOptions) {
     if (!/^https?:\/\//i.test(options.baseUrl)) throw new Error("baseUrl must be an http(s) URL");
     this.base = options.baseUrl.replace(/\/+$/, "");
-    this.authorization = `Basic ${Buffer.from(`:${options.password}`, "utf8").toString("base64")}`;
+    this.authorization = `Basic ${Buffer.from(`opencode:${options.password}`, "utf8").toString("base64")}`;
     this.directory = options.directory;
   }
 

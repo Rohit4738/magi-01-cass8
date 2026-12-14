@@ -28,7 +28,26 @@ declare global {
         title: string,
         prompt: string,
         mode?: 'plan' | 'build'
-      ) => Promise<{ ok: boolean; sessionId?: string; status?: number; error?: string; snapshot: MagiSnapshot }>;
+      ) => Promise<{
+        ok: boolean;
+        sessionId?: string;
+        status?: number;
+        responseText?: string;
+        reportPath?: string;
+        error?: string;
+        snapshot: MagiSnapshot;
+      }>;
+      runCodexPrompt: (
+        title: string,
+        prompt: string
+      ) => Promise<{
+        ok: boolean;
+        outputText?: string;
+        reportPath?: string;
+        error?: string;
+        snapshot: MagiSnapshot;
+      }>;
+      openAntigravity: (promptId?: string) => Promise<{ ok: boolean; note: string }>;
       toggleMcpHub: () => Promise<MagiSnapshot>;
       getTaskContextSlice: (taskId: string) => Promise<string>;
       verifySystem: () => Promise<{ ok: boolean; summary: string; snapshot: MagiSnapshot }>;
@@ -57,6 +76,8 @@ export default function App() {
   const [planErrors, setPlanErrors] = useState<string[]>([]);
   const [inspectedTask, setInspectedTask] = useState<HubTask | null>(null);
   const [togglingOpenCode, setTogglingOpenCode] = useState(false);
+  const [runningCasperId, setRunningCasperId] = useState<string | null>(null);
+  const [runningMelchiorId, setRunningMelchiorId] = useState<string | null>(null);
   const [reportModal, setReportModal] = useState<{ title: string; content: string } | null>(null);
   const [confirmClearMem, setConfirmClearMem] = useState(false);
   const [contextPreview, setContextPreview] = useState<string | null>(null);
@@ -172,6 +193,50 @@ export default function App() {
     if (res.snapshot) setSnapshot(res.snapshot);
     setPlanModalPromptId(null);
     setStatusBanner(`Approved plan for ${planModalPromptId} and published tasks to hub.`);
+  }
+
+  async function triggerCasperRun(id: string, prompt: string, mode: 'plan' | 'build' = 'plan') {
+    if (!window.magiApi || runningCasperId) return;
+    setRunningCasperId(id);
+    setStatusBanner(`Running ${id} in CASPER (OpenCode ${mode} mode)...`);
+    try {
+      const res = await window.magiApi.runOpenCodePrompt(id, prompt, mode);
+      setSnapshot(res.snapshot);
+      if (res.ok) {
+        setStatusBanner(`CASPER completed ${id} (session ${res.sessionId ?? ''}).`);
+        if (res.responseText) {
+          setReportModal({ title: `CASPER-3 Output // ${id}`, content: res.responseText });
+        }
+      } else {
+        setStatusBanner(`CASPER run error: ${res.error ?? 'failed'}`);
+      }
+    } catch (err) {
+      setStatusBanner(`CASPER error: ${err instanceof Error ? err.message : 'failed'}`);
+    } finally {
+      setRunningCasperId(null);
+    }
+  }
+
+  async function triggerMelchiorRun(id: string, prompt: string) {
+    if (!window.magiApi || runningMelchiorId) return;
+    setRunningMelchiorId(id);
+    setStatusBanner(`Running ${id} in MELCHIOR (Codex exec)...`);
+    try {
+      const res = await window.magiApi.runCodexPrompt(id, prompt);
+      setSnapshot(res.snapshot);
+      if (res.ok) {
+        setStatusBanner(`MELCHIOR completed ${id}${res.reportPath ? ' · report saved to hub' : ''}.`);
+        if (res.outputText) {
+          setReportModal({ title: `MELCHIOR-1 Output // ${id}`, content: res.outputText });
+        }
+      } else {
+        setStatusBanner(`MELCHIOR run error: ${res.error ?? 'failed'}`);
+      }
+    } catch (err) {
+      setStatusBanner(`MELCHIOR error: ${err instanceof Error ? err.message : 'failed'}`);
+    } finally {
+      setRunningMelchiorId(null);
+    }
   }
 
   async function handleToggleOpenCode() {
@@ -503,43 +568,47 @@ export default function App() {
                       <div key={p.id} className="row-item">
                         <div className="row-head">
                           <span style={{ color: 'var(--amber)' }}>{p.id}</span>
-                          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                             <span className="badge badge-warn">{p.status}</span>
                             {p.status === 'AWAITING_PLAN' && (
-                              <>
-                                <button
-                                  type="button"
-                                  className="filter-btn"
-                                  onClick={() => void handleOpenPlanModal(p.id)}
-                                >
-                                  Plan Handoff
-                                </button>
-                                <button
-                                  type="button"
-                                  className="filter-btn"
-                                  disabled={!snapshot.openCodeRunning}
-                                  title={
-                                    snapshot.openCodeRunning ? 'Send to live OpenCode (plan mode)' : 'Start OpenCode first'
-                                  }
-                                  onClick={() => {
-                                    if (!window.magiApi) return;
-                                    setStatusBanner(`Running ${p.id} in CASPER (plan mode)...`);
-                                    void window.magiApi
-                                      .runOpenCodePrompt(p.id, p.originalPrompt, 'plan')
-                                      .then((res) => {
-                                        setSnapshot(res.snapshot);
-                                        setStatusBanner(
-                                          res.ok
-                                            ? `CASPER completed ${p.id} (session ${res.sessionId ?? ''}).`
-                                            : `CASPER run error: ${res.error ?? 'failed'}`
-                                        );
-                                      });
-                                  }}
-                                >
-                                  Run CASPER
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                className="filter-btn"
+                                onClick={() => void handleOpenPlanModal(p.id)}
+                              >
+                                Plan Handoff
+                              </button>
                             )}
+                            <button
+                              type="button"
+                              className="filter-btn"
+                              title="Copy handoff packet and open Google Antigravity on active project"
+                              onClick={() =>
+                                void window.magiApi
+                                  ?.openAntigravity(p.id)
+                                  .then((res) => setStatusBanner(res.note))
+                              }
+                            >
+                              Open Antigravity
+                            </button>
+                            <button
+                              type="button"
+                              className="filter-btn"
+                              disabled={Boolean(runningCasperId)}
+                              title="Run prompt in OpenCode CLI (auto-starts server if stopped)"
+                              onClick={() => void triggerCasperRun(p.id, p.improvedPrompt ?? p.originalPrompt, 'plan')}
+                            >
+                              {runningCasperId === p.id ? 'CASPER Running...' : 'Run CASPER'}
+                            </button>
+                            <button
+                              type="button"
+                              className="filter-btn"
+                              disabled={Boolean(runningMelchiorId)}
+                              title="Run prompt in Codex CLI (workspace-write)"
+                              onClick={() => void triggerMelchiorRun(p.id, p.improvedPrompt ?? p.originalPrompt)}
+                            >
+                              {runningMelchiorId === p.id ? 'MELCHIOR Running...' : 'Run MELCHIOR'}
+                            </button>
                           </div>
                         </div>
                         <div style={{ fontSize: 12 }}>{p.originalPrompt}</div>
@@ -971,6 +1040,45 @@ export default function App() {
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
               <div style={{ display: 'flex', gap: 6 }}>
+                {inspectedTask.assignedAgent === 'CASPER' && (
+                  <button
+                    type="button"
+                    disabled={Boolean(runningCasperId)}
+                    onClick={() =>
+                      void triggerCasperRun(
+                        inspectedTask.id,
+                        `${inspectedTask.title}\n\n${inspectedTask.description}`,
+                        'build'
+                      )
+                    }
+                  >
+                    {runningCasperId === inspectedTask.id ? 'Running CASPER...' : 'Run CASPER'}
+                  </button>
+                )}
+                {inspectedTask.assignedAgent === 'MELCHIOR' && (
+                  <button
+                    type="button"
+                    disabled={Boolean(runningMelchiorId)}
+                    onClick={() =>
+                      void triggerMelchiorRun(
+                        inspectedTask.id,
+                        `${inspectedTask.title}\n\n${inspectedTask.description}`
+                      )
+                    }
+                  >
+                    {runningMelchiorId === inspectedTask.id ? 'Running MELCHIOR...' : 'Run MELCHIOR'}
+                  </button>
+                )}
+                {inspectedTask.assignedAgent === 'BALTHASAR' && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void window.magiApi?.openAntigravity().then((res) => setStatusBanner(res.note))
+                    }
+                  >
+                    Open Antigravity
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() =>

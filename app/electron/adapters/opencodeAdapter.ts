@@ -1,7 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { evaluateOpenCodeQuota, type OpenCodeUsageLimits } from './quotaStateMachine';
 import type { QuotaState } from '../types';
 
@@ -43,27 +41,21 @@ export class OpenCodeAdapter {
 
   private authHeader(): string {
     if (!this.server) throw new Error('OpenCode server not started');
-    const encoded = Buffer.from(`:${this.server.password}`, 'utf-8').toString('base64');
+    const encoded = Buffer.from(`opencode:${this.server.password}`, 'utf-8').toString('base64');
     return `Basic ${encoded}`;
   }
 
-  async startServer(timeoutMs = 10000): Promise<OpenCodeServerInfo> {
+  async startServer(timeoutMs = 12000): Promise<OpenCodeServerInfo> {
     if (this.server) return this.server;
     if (!fs.existsSync(this.cliPath)) {
       throw new Error(`OpenCode CLI not found at ${this.cliPath}`);
     }
-
-    const xdgDir = path.join(os.tmpdir(), 'magi-opencode-serve');
-    fs.mkdirSync(xdgDir, { recursive: true });
 
     return new Promise((resolve, reject) => {
       const child = spawn(this.cliPath, ['serve', '--hostname', '127.0.0.1', '--port', '0'], {
         windowsHide: true,
         env: {
           ...process.env,
-          XDG_DATA_HOME: xdgDir,
-          XDG_STATE_HOME: xdgDir,
-          XDG_CONFIG_HOME: xdgDir,
           OPENCODE_DISABLE_AUTOUPDATE: '1'
         }
       });
@@ -72,32 +64,56 @@ export class OpenCodeAdapter {
       let url: string | null = null;
       let password: string | null = null;
       let buffer = '';
+      let rawOutput = '';
+      let settled = false;
 
       const timer = setTimeout(() => {
-        this.stopServer();
-        reject(new Error('Timed out waiting for opencode serve startup'));
+        if (!settled) {
+          settled = true;
+          this.stopServer();
+          reject(new Error('Timed out waiting for opencode serve startup'));
+        }
       }, timeoutMs);
 
       const onData = (chunk: Buffer) => {
-        buffer += chunk.toString('utf-8');
-        const urlMatch = buffer.match(/server listening on (http:\/\/[^\s]+)/i);
-        const pwMatch = buffer.match(/server password ([^\s]+)/i);
-        if (urlMatch?.[1]) url = urlMatch[1].replace(/\/$/, '');
-        if (pwMatch?.[1]) password = pwMatch[1];
+        const text = chunk.toString('utf-8');
+        rawOutput += text;
+        buffer += text;
+        let nlIdx: number;
+        while ((nlIdx = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, nlIdx).trim();
+          buffer = buffer.slice(nlIdx + 1);
+          const urlMatch = line.match(/server listening on (http:\/\/\S+)/i);
+          const pwMatch = line.match(/server password (\S+)/i);
+          if (urlMatch?.[1]) url = urlMatch[1].replace(/\/$/, '');
+          if (pwMatch?.[1]) password = pwMatch[1];
 
-        if (url && password) {
-          clearTimeout(timer);
-          this.server = { url, password, pid: child.pid };
-          resolve(this.server);
+          if (url && password && !settled) {
+            settled = true;
+            clearTimeout(timer);
+            this.server = { url, password, pid: child.pid };
+            resolve(this.server);
+          }
         }
       };
 
       child.stdout.on('data', onData);
       child.stderr.on('data', onData);
-      child.on('exit', () => {
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+      child.on('exit', (code) => {
         clearTimeout(timer);
         this.proc = null;
         this.server = null;
+        if (!settled) {
+          settled = true;
+          reject(new Error(`opencode serve exited early (code ${code ?? 'null'}): ${rawOutput.trim().slice(0, 300)}`));
+        }
       });
     });
   }
@@ -153,8 +169,10 @@ export class OpenCodeAdapter {
     if (!res.ok) {
       throw new Error(`OpenCode createSession failed (${res.status})`);
     }
-    const data = (await res.json()) as { id: string };
-    return data.id;
+    const body = (await res.json()) as { id?: string; data?: { id?: string } };
+    const id = body.data?.id ?? body.id;
+    if (!id) throw new Error('OpenCode createSession did not return session id');
+    return id;
   }
 
   async interruptSession(sessionId: string): Promise<void> {
@@ -166,7 +184,9 @@ export class OpenCodeAdapter {
     this.turnInFlight = false;
   }
 
-  async runPrompt(opts: OpenCodeSessionOptions & { prompt: string }): Promise<{ sessionId: string; status: number }> {
+  async runPrompt(
+    opts: OpenCodeSessionOptions & { prompt: string }
+  ): Promise<{ sessionId: string; status: number; responseText: string }> {
     if (!this.server) throw new Error('OpenCode server not running');
     this.turnInFlight = true;
     try {
@@ -184,15 +204,36 @@ export class OpenCodeAdapter {
         method: 'POST',
         headers: { Authorization: this.authHeader() }
       });
-      return { sessionId, status: res.status };
+
+      let responseText = '';
+      const msgRes = await fetch(`${this.server.url}/api/session/${encodeURIComponent(sessionId)}/message`, {
+        headers: { Authorization: this.authHeader() }
+      });
+      if (msgRes.ok) {
+        const parsed = (await msgRes.json()) as {
+          data?: Array<{
+            type?: string;
+            content?: Array<{ type?: string; text?: string }>;
+          }>;
+        };
+        const assistantMsgs = (parsed.data ?? []).filter((m) => m.type === 'assistant');
+        const last = assistantMsgs[0];
+        if (last?.content) {
+          const textParts = last.content.filter((c) => c.type === 'text' && c.text).map((c) => c.text!);
+          const reasoningParts = last.content.filter((c) => c.type === 'reasoning' && c.text).map((c) => c.text!);
+          responseText = (textParts.length > 0 ? textParts : reasoningParts).join('\n').trim();
+        }
+      }
+
+      return { sessionId, status: res.status, responseText };
     } finally {
       this.turnInFlight = false;
     }
   }
 
   stopServer(): void {
-    if (this.activeSessionId && this.server) {
-      void this.interruptSession(this.activeSessionId);
+    if (this.turnInFlight && this.activeSessionId && this.server) {
+      void this.interruptSession(this.activeSessionId).catch(() => {});
     }
     this.turnInFlight = false;
     this.activeSessionId = null;

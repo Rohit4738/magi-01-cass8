@@ -26,11 +26,12 @@ export class HubMcpHost {
   async start(): Promise<McpHostStatus> {
     if (this.proc && this.status.running) return this.status;
 
-    const packagedServer = path.join(path.dirname(process.execPath), 'packages', 'magi-hub-mcp', 'src', 'server.ts');
-    const repoServer = path.join(this.magiRoot, 'packages', 'magi-hub-mcp', 'src', 'server.ts');
-    const serverScript = fs.existsSync(packagedServer) ? packagedServer : repoServer;
-    if (!fs.existsSync(serverScript)) {
-      throw new Error(`magi-hub-mcp not found at ${serverScript}`);
+    const packagedDist = path.join(path.dirname(process.execPath), 'packages', 'magi-hub-mcp', 'dist', 'server.js');
+    const devDist = path.resolve(__dirname, '..', '..', 'packages', 'magi-hub-mcp', 'dist', 'server.js');
+    const repoDist = path.join(this.magiRoot, 'packages', 'magi-hub-mcp', 'dist', 'server.js');
+    const serverScript = [packagedDist, devDist, repoDist].find((p) => fs.existsSync(p));
+    if (!serverScript) {
+      throw new Error(`Compiled magi-hub-mcp not found (checked ${packagedDist} and ${devDist})`);
     }
 
     const tokens = {
@@ -40,14 +41,15 @@ export class HubMcpHost {
     };
 
     const bootCode = `
-      import { startMcpServer } from ${JSON.stringify(`file:///${serverScript.replace(/\\/g, '/')}`)};
-      const srv = await startMcpServer({
+      import { createMagiHubMcpServer } from ${JSON.stringify(`file:///${serverScript.replace(/\\/g, '/')}`)};
+      const srv = createMagiHubMcpServer({
         hubRoot: ${JSON.stringify(this.hubRoot)},
         databasePath: ${JSON.stringify(this.dbPath)},
         tokens: ${JSON.stringify(tokens)},
         port: 0
       });
-      console.log("MAGI_MCP_READY:" + srv.address.port);
+      const addr = await srv.start();
+      console.log("MAGI_MCP_READY:" + addr.port);
       process.on("SIGTERM", async () => { await srv.close(); process.exit(0); });
     `;
 
@@ -58,16 +60,26 @@ export class HubMcpHost {
       });
       this.proc = child;
       let buf = '';
+      let stderrBuf = '';
+      let settled = false;
 
       const timer = setTimeout(() => {
-        this.stop();
-        reject(new Error('Timed out waiting for magi-hub-mcp startup'));
+        if (!settled) {
+          settled = true;
+          this.stop();
+          reject(new Error(`Timed out waiting for magi-hub-mcp startup${stderrBuf ? `: ${stderrBuf.trim()}` : ''}`));
+        }
       }, 6000);
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderrBuf += chunk.toString('utf-8');
+      });
 
       child.stdout.on('data', (chunk: Buffer) => {
         buf += chunk.toString('utf-8');
         const m = buf.match(/MAGI_MCP_READY:(\d+)/);
-        if (m?.[1]) {
+        if (m?.[1] && !settled) {
+          settled = true;
           clearTimeout(timer);
           const port = Number(m[1]);
           this.status = { running: true, port, url: `http://127.0.0.1:${port}/mcp` };
@@ -75,10 +87,14 @@ export class HubMcpHost {
         }
       });
 
-      child.on('exit', () => {
+      child.on('exit', (code) => {
         clearTimeout(timer);
         this.proc = null;
         this.status = { running: false, url: null, port: null };
+        if (!settled) {
+          settled = true;
+          reject(new Error(`magi-hub-mcp exited early (code ${code ?? 'null'})${stderrBuf ? `: ${stderrBuf.trim()}` : ''}`));
+        }
       });
     });
   }

@@ -121,3 +121,84 @@ export function updateHubTask(
   fs.renameSync(tmpPath, taskPath);
   return updated;
 }
+
+export function ensureHubInitialized(hubRoot: string, projectName: string, rootPath: string): void {
+  const dirs = [
+    '01_ARCHITECTURE',
+    path.join('02_TASKS', 'items'),
+    path.join('03_MESSAGES', 'outbox', 'balthasar'),
+    path.join('03_MESSAGES', 'outbox', 'casper'),
+    path.join('03_MESSAGES', 'outbox', 'melchior'),
+    path.join('03_MESSAGES', 'inbox', 'balthasar'),
+    path.join('03_MESSAGES', 'inbox', 'casper'),
+    path.join('03_MESSAGES', 'inbox', 'melchior'),
+    path.join('04_REPORTS', 'balthasar'),
+    path.join('04_REPORTS', 'casper'),
+    path.join('04_REPORTS', 'melchior'),
+    '05_DECISIONS',
+    '06_CONTEXT',
+    '07_INTEGRATION',
+    '.magi-runtime'
+  ];
+  for (const rel of dirs) {
+    fs.mkdirSync(path.join(hubRoot, rel), { recursive: true });
+  }
+
+  const charterPath = path.join(hubRoot, '00_CHARTER.md');
+  if (!fs.existsSync(charterPath)) {
+    fs.writeFileSync(
+      charterPath,
+      `# ${projectName} — MAGI Coordination Hub\n\n- **Project Root:** \`${rootPath}\`\n- **Units:** BALTHASAR-2 (Rank 1 Lead), CASPER-3 (Rank 2 Research/QA), MELCHIOR-1 (Rank 3 Impl)\n`,
+      'utf-8'
+    );
+  }
+}
+
+export function recordAgentExchange(
+  hubRoot: string,
+  opts: {
+    projectId: string;
+    taskId: string;
+    sender: AgentId;
+    recipient: AgentId | 'ALL';
+    type: string;
+    summary: string;
+    reportTitle: string;
+    reportBody: string;
+  }
+): string {
+  ensureHubInitialized(hubRoot, opts.projectId, path.dirname(hubRoot));
+
+  const safeTask = opts.taskId.replace(/[^A-Za-z0-9_-]/g, '');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  const agentDir = opts.sender.toLowerCase();
+  const reportFile = `${safeTask}-${stamp}.md`;
+  const reportPath = path.join(hubRoot, '04_REPORTS', agentDir, reportFile);
+  fs.writeFileSync(
+    reportPath,
+    `# ${opts.reportTitle}\n\n- **Agent:** ${opts.sender}\n- **Task:** ${opts.taskId}\n- **Time:** ${new Date().toISOString()}\n\n${opts.reportBody}\n`,
+    'utf-8'
+  );
+
+  const msg = {
+    id: `MSG-${stamp}-${opts.sender}`,
+    schemaVersion: '0.1',
+    timestamp: new Date().toISOString(),
+    projectId: opts.projectId,
+    taskId: opts.taskId,
+    sender: opts.sender,
+    recipient: opts.recipient,
+    type: opts.type,
+    correlationId: null,
+    contextRefs: [`04_REPORTS/${agentDir}/${reportFile}`],
+    summary: opts.summary.slice(0, 260),
+    requestedAction: null,
+    expectedResponse: null,
+    evidence: [`04_REPORTS/${agentDir}/${reportFile}`]
+  };
+
+  const outboxFile = path.join(hubRoot, '03_MESSAGES', 'outbox', agentDir, `${stamp}-${opts.sender}-${safeTask}.json`);
+  fs.writeFileSync(outboxFile, JSON.stringify(msg, null, 2), 'utf-8');
+  fs.appendFileSync(path.join(hubRoot, '03_MESSAGES', 'feed.jsonl'), `${JSON.stringify(msg)}\n`, 'utf-8');
+  return reportPath;
+}
