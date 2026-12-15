@@ -27,11 +27,12 @@ export class HubMcpHost {
     if (this.proc && this.status.running) return this.status;
 
     const packagedDist = path.join(path.dirname(process.execPath), 'packages', 'magi-hub-mcp', 'dist', 'server.js');
+    const resourcesDist = path.resolve(__dirname, '..', '..', '..', 'packages', 'magi-hub-mcp', 'dist', 'server.js');
     const devDist = path.resolve(__dirname, '..', '..', 'packages', 'magi-hub-mcp', 'dist', 'server.js');
     const repoDist = path.join(this.magiRoot, 'packages', 'magi-hub-mcp', 'dist', 'server.js');
-    const serverScript = [packagedDist, devDist, repoDist].find((p) => fs.existsSync(p));
+    const serverScript = [packagedDist, resourcesDist, devDist, repoDist].find((p) => fs.existsSync(p));
     if (!serverScript) {
-      throw new Error(`Compiled magi-hub-mcp not found (checked ${packagedDist} and ${devDist})`);
+      throw new Error(`Compiled magi-hub-mcp not found (checked ${packagedDist}, ${resourcesDist}, and ${devDist})`);
     }
 
     const tokens = {

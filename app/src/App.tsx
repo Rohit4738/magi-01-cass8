@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentId, HubTask, MagiSettings, MagiSnapshot } from '../electron/types';
 import { NervBootSplash } from './components/NervBootSplash';
+import { ApprovalActionCard, RequestsAndCommandsPanel } from './components/RequestsAndCommandsPanel';
 import { SettingsAndGuide } from './components/SettingsAndGuide';
 
 declare global {
@@ -13,12 +14,18 @@ declare global {
       submitPrompt: (originalPrompt: string) => Promise<MagiSnapshot>;
       planPrompt: (promptId: string) => Promise<MagiSnapshot>;
       approveAndRunPlan: (promptId: string) => Promise<MagiSnapshot>;
+      submitFeedback: (promptId: string, feedback: string, taskId?: string | null) => Promise<MagiSnapshot>;
+      freeIdleRam: () => Promise<MagiSnapshot>;
       getBalthasarPacket: (promptId: string) => Promise<string>;
       applyBalthasarPlan: (
         promptId: string,
         rawJson: string
       ) => Promise<{ ok: boolean; errors: string[]; snapshot?: MagiSnapshot }>;
-      resolveApproval: (approvalId: string, decision: 'APPROVED' | 'DECLINED') => Promise<MagiSnapshot>;
+      resolveApproval: (
+        approvalId: string,
+        decision: 'APPROVED' | 'DECLINED' | 'FEEDBACK',
+        feedback?: string
+      ) => Promise<MagiSnapshot>;
       requestTaskWorktree: (taskId: string, agent: 'melchior' | 'casper') => Promise<MagiSnapshot>;
       backupDatabase: () => Promise<{ path: string; snapshot: MagiSnapshot }>;
       clearProjectMemory: () => Promise<MagiSnapshot>;
@@ -92,7 +99,10 @@ export default function App() {
   const [runningCasperId, setRunningCasperId] = useState<string | null>(null);
   const [runningMelchiorId, setRunningMelchiorId] = useState<string | null>(null);
   const [runningBalthasarId, setRunningBalthasarId] = useState<string | null>(null);
-  const [rightTab, setRightTab] = useState<'telemetry' | 'reports' | 'tools'>('telemetry');
+  const [rightTab, setRightTab] = useState<'commands' | 'telemetry' | 'reports' | 'tools'>('commands');
+  const [centerTab, setCenterTab] = useState<'comms' | 'requests'>('comms');
+  const [showPipelineFeedback, setShowPipelineFeedback] = useState(false);
+  const [pipelineFeedbackInput, setPipelineFeedbackInput] = useState('');
   const [lastAutoOpenedReport, setLastAutoOpenedReport] = useState<string | null>(null);
   const [reportModal, setReportModal] = useState<{ title: string; content: string } | null>(null);
   const [confirmClearMem, setConfirmClearMem] = useState(false);
@@ -100,7 +110,7 @@ export default function App() {
   const [togglingMcp, setTogglingMcp] = useState(false);
   const [booting, setBooting] = useState(true);
   const [bootChecked, setBootChecked] = useState(false);
-  const [activeView, setActiveView] = useState<'command' | 'settings'>('command');
+  const [activeView, setActiveView] = useState<'command' | 'requests' | 'settings'>('command');
   const [initError, setInitError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -346,11 +356,11 @@ export default function App() {
         <div className="magi-brand">
           <div className="magi-logo">MAGI-01</div>
           <div>
-            <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: '0.08em' }}>
+            <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: '0.06em' }}>
               MULTI-AGENT GENERATIVE INTELLIGENCE
             </div>
             <div className="magi-subtitle">
-              HUB: {snapshot.hubRoot} · DB: SQLITE WAL
+              HUB: {snapshot.hubRoot} · RAM: {snapshot.appRamMb} MB · SQLITE WAL
             </div>
           </div>
         </div>
@@ -358,18 +368,29 @@ export default function App() {
         <div className="header-controls">
           <button
             type="button"
-            className={activeView === 'command' ? 'filter-btn active' : ''}
+            className={`btn-nav ${activeView === 'command' ? 'active' : ''}`}
             onClick={() => setActiveView('command')}
           >
-            Command Center
+            Command
           </button>
           <button
             type="button"
-            className={activeView === 'settings' ? 'filter-btn active' : ''}
+            className={`btn-nav ${activeView === 'requests' ? 'active' : ''}`}
+            onClick={() => setActiveView('requests')}
+          >
+            Requests &amp; Commands
+            {snapshot.approvals.some((a) => a.status === 'PENDING')
+              ? ` (${snapshot.approvals.filter((a) => a.status === 'PENDING').length})`
+              : ''}
+          </button>
+          <button
+            type="button"
+            className={`btn-nav ${activeView === 'settings' ? 'active' : ''}`}
             onClick={() => setActiveView('settings')}
           >
             Settings &amp; Guide
           </button>
+          <div className="header-divider" />
           <select
             aria-label="Active Project"
             value={snapshot.activeProjectId ?? ''}
@@ -386,39 +407,14 @@ export default function App() {
             ))}
           </select>
           <button type="button" onClick={() => setShowProjectModal(true)}>
-            + Attach Project
+            + Attach
           </button>
-          <button type="button" onClick={handleRefresh}>
-            Scan Agents
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void window.magiApi
-                ?.verifySystem()
-                .then((res) => {
-                  setSnapshot(res.snapshot);
-                  setStatusBanner(`VERIFY: ${res.summary}`);
-                })
-            }
-          >
-            Verify System
-          </button>
-          <button
-            type="button"
-            onClick={() =>
-              void window.magiApi
-                ?.backupDatabase()
-                .then((res) => {
-                  setSnapshot(res.snapshot);
-                  setStatusBanner(`SQLite backup saved: ${res.path}`);
-                })
-            }
-          >
-            Backup DB
+          <div className="header-divider" />
+          <button type="button" onClick={handleRefresh} title="Scan binaries and refresh quota">
+            Scan
           </button>
           <button type="button" disabled={togglingOpenCode} onClick={() => void handleToggleOpenCode()}>
-            {snapshot.openCodeRunning ? 'Stop OpenCode' : 'Start OpenCode'}
+            {snapshot.openCodeRunning ? 'Stop CASPER' : 'Start CASPER'}
           </button>
           <button
             type="button"
@@ -438,7 +434,19 @@ export default function App() {
                 .finally(() => setTogglingMcp(false));
             }}
           >
-            {snapshot.mcpHub.running ? `Stop MCP :${snapshot.mcpHub.port}` : 'Start MCP Hub'}
+            {snapshot.mcpHub.running ? `MCP :${snapshot.mcpHub.port}` : 'Start MCP'}
+          </button>
+          <button
+            type="button"
+            title="Unload idle OpenCode & CLI workers to free ~1 GB RAM"
+            onClick={() =>
+              void window.magiApi?.freeIdleRam().then((next) => {
+                setSnapshot(next);
+                setStatusBanner(`Idle agents unloaded — MAGI app RAM: ${next.appRamMb} MB`);
+              })
+            }
+          >
+            Free RAM
           </button>
           <button type="button" className="btn-danger" onClick={handleStopAll}>
             STOP ALL
@@ -446,7 +454,23 @@ export default function App() {
         </div>
       </header>
 
-      {activeView === 'settings' ? (
+      {activeView === 'requests' ? (
+        <RequestsAndCommandsPanel
+          snapshot={snapshot}
+          onResolveApproval={(approvalId, decision, feedback) =>
+            void window.magiApi
+              ?.resolveApproval(approvalId, decision, feedback)
+              .then((next) => {
+                setSnapshot(next);
+                setStatusBanner(`Request ${approvalId} -> ${decision}`);
+              })
+          }
+          onSubmitFeedback={(promptId, feedback) => {
+            setStatusBanner(`Sending direction to BALTHASAR for ${promptId}...`);
+            void window.magiApi?.submitFeedback(promptId, feedback).then(setSnapshot);
+          }}
+        />
+      ) : activeView === 'settings' ? (
         <SettingsAndGuide
           snapshot={snapshot}
           onSaveSettings={async (next) => {
@@ -641,39 +665,71 @@ export default function App() {
                     </span>
                   </div>
                   <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
-                    {canApprove && (
-                      <button
-                        type="button"
-                        className="btn-primary-cta"
-                        onClick={() => {
-                          setStatusBanner(`Approved ${actionPromptId} — running MELCHIOR & CASPER to completion...`);
-                          void window.magiApi?.approveAndRunPlan(actionPromptId).then(setSnapshot);
+                      {canApprove && (
+                        <button
+                          type="button"
+                          className="btn-primary-cta"
+                          onClick={() => {
+                            setStatusBanner(`Approved ${actionPromptId} — running MELCHIOR & CASPER to completion...`);
+                            void window.magiApi?.approveAndRunPlan(actionPromptId).then(setSnapshot);
+                          }}
+                        >
+                          ✓ Accept &amp; Auto-Finish ({actionPromptId})
+                        </button>
+                      )}
+                      {actionPromptId && !pipe?.active && (
+                        <button
+                          type="button"
+                          onClick={() => setShowPipelineFeedback((v) => !v)}
+                        >
+                          ✎ {showPipelineFeedback ? 'Close Note' : 'Say Something Else'}
+                        </button>
+                      )}
+                      {pipe?.finalReportPath && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void window.magiApi
+                              ?.readHubReport(pipe.finalReportPath!)
+                              .then((content) =>
+                                setReportModal({ title: `MAGI FINAL REPORT // ${pipe.promptId ?? ''}`, content })
+                              )
+                          }
+                        >
+                          ★ Final Report
+                        </button>
+                      )}
+                      {pipe?.active && (
+                        <button type="button" className="btn-danger" onClick={handleStopAll}>
+                          ■ Stop Pipeline
+                        </button>
+                      )}
+                    </div>
+                    {showPipelineFeedback && actionPromptId && !pipe?.active && (
+                      <form
+                        style={{ display: 'flex', gap: 8, width: '100%', paddingTop: 4 }}
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (!pipelineFeedbackInput.trim()) return;
+                          const msg = pipelineFeedbackInput.trim();
+                          setPipelineFeedbackInput('');
+                          setShowPipelineFeedback(false);
+                          setStatusBanner(`Redirecting ${actionPromptId} with your instructions...`);
+                          void window.magiApi?.submitFeedback(actionPromptId, msg).then(setSnapshot);
                         }}
                       >
-                        ✓ Approve &amp; Auto-Finish ({actionPromptId})
-                      </button>
+                        <input
+                          style={{ flex: 1 }}
+                          placeholder="Tell BALTHASAR what to change, reject, or do differently..."
+                          value={pipelineFeedbackInput}
+                          onChange={(e) => setPipelineFeedbackInput(e.target.value)}
+                        />
+                        <button type="submit" className="btn-amber-cta" disabled={!pipelineFeedbackInput.trim()}>
+                          Send Feedback
+                        </button>
+                      </form>
                     )}
-                    {pipe?.finalReportPath && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void window.magiApi
-                            ?.readHubReport(pipe.finalReportPath!)
-                            .then((content) =>
-                              setReportModal({ title: `MAGI FINAL REPORT // ${pipe.promptId ?? ''}`, content })
-                            )
-                        }
-                      >
-                        ★ View Final Report
-                      </button>
-                    )}
-                    {pipe?.active && (
-                      <button type="button" className="btn-danger" onClick={handleStopAll}>
-                        ■ Stop Pipeline
-                      </button>
-                    )}
-                  </div>
-                </section>
+                  </section>
               );
             })()}
 
@@ -822,123 +878,177 @@ export default function App() {
 
             {snapshot.approvals.some((a) => a.status === 'PENDING') && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div className="mono-sm" style={{ color: 'var(--crimson-bright)' }}>
-                  PENDING APPROVAL GATE
+                <div className="mono-sm" style={{ color: 'var(--amber)' }}>
+                  PENDING REQUESTS ({snapshot.approvals.filter((a) => a.status === 'PENDING').length})
                 </div>
                 {snapshot.approvals
                   .filter((a) => a.status === 'PENDING')
                   .map((apr) => (
-                    <div key={apr.id} className="row-item" style={{ borderColor: 'var(--crimson-bright)' }}>
-                      <div className="row-head">
-                        <span>
-                          {apr.agent} · {apr.kind} [{apr.taskId}]
-                        </span>
-                        <div style={{ display: 'flex', gap: 4 }}>
-                          <button
-                            type="button"
-                            className="filter-btn"
-                            onClick={() =>
-                              void window.magiApi?.resolveApproval(apr.id, 'APPROVED').then(setSnapshot)
-                            }
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            className="filter-btn btn-danger"
-                            onClick={() =>
-                              void window.magiApi?.resolveApproval(apr.id, 'DECLINED').then(setSnapshot)
-                            }
-                          >
-                            Decline
-                          </button>
-                        </div>
-                      </div>
-                      <div style={{ fontSize: 12 }}>{apr.summary}</div>
-                    </div>
+                    <ApprovalActionCard
+                      key={apr.id}
+                      apr={apr}
+                      disabled={Boolean(snapshot.pipeline?.active)}
+                      onResolve={(approvalId, decision, feedback) =>
+                        void window.magiApi
+                          ?.resolveApproval(approvalId, decision, feedback)
+                          .then((next) => {
+                            setSnapshot(next);
+                            setStatusBanner(`Request ${approvalId} -> ${decision}`);
+                          })
+                      }
+                    />
                   ))}
               </div>
             )}
 
-            <div className="mono-sm" style={{ color: 'var(--amber)', marginTop: 4 }}>
-              HUB TASK QUEUE (CLICK TO INSPECT)
+            <div className="mono-sm" style={{ color: 'var(--nerv-cyan)', marginTop: 4 }}>
+              TASK QUEUE BY OWNER (CLICK TO INSPECT)
             </div>
-            {snapshot.tasks.map((task) => (
-              <div
-                key={task.id}
-                className="row-item"
-                style={{ cursor: 'pointer' }}
-                onClick={() => setInspectedTask(task)}
-              >
-                <div className="row-head">
-                  <span>
-                    <strong style={{ color: 'var(--amber)' }}>{task.id}</strong> · {task.assignedAgent}
-                    {task.mode ? ` (${task.mode})` : ''}
-                  </span>
-                  <span
-                    className={`badge ${
-                      task.status === 'Completed'
-                        ? 'badge-ok'
-                        : task.status === 'Running' || task.status === 'Assigned'
+            {snapshot.tasks.map((task) => {
+              const isCurrent = snapshot.pipeline?.currentTaskId === task.id;
+              const ownerCls =
+                task.assignedAgent === 'BALTHASAR'
+                  ? 'agent-balthasar'
+                  : task.assignedAgent === 'CASPER'
+                    ? 'agent-casper'
+                    : 'agent-melchior';
+              return (
+                <div
+                  key={task.id}
+                  className={`row-item ${ownerCls} ${isCurrent ? 'pending-gate' : ''}`}
+                  style={{ cursor: 'pointer' }}
+                  onClick={() => setInspectedTask(task)}
+                >
+                  <div className="row-head">
+                    <span style={{ fontWeight: 700 }}>
+                      <span className="mono-sm" style={{ color: 'var(--amber)' }}>
+                        {task.id}
+                      </span>{' '}
+                      · {task.assignedAgent}
+                      {task.mode ? <span className="mono-sm"> ({task.mode})</span> : ''}
+                    </span>
+                    <span
+                      className={`badge ${
+                        isCurrent
                           ? 'badge-warn'
-                          : 'badge-na'
-                    }`}
-                  >
-                    {task.status}
-                  </span>
+                          : task.status === 'Completed'
+                            ? 'badge-ok'
+                            : task.status === 'Failed'
+                              ? 'badge-err'
+                              : task.status === 'ReviewRequired'
+                                ? 'badge-cyan'
+                                : 'badge-na'
+                      }`}
+                    >
+                      {isCurrent ? snapshot.pipeline?.phaseActionLabel ?? task.status : task.status}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12.5 }}>{task.title}</div>
                 </div>
-                <div style={{ fontSize: 12 }}>{task.title}</div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
 
-        {/* Bottom Center: Live Hub Communication Feed */}
+        {/* Bottom Center: Inter-Agent Message Bus & Request Gate */}
         <section className="panel">
           <div className="panel-header">
-            <span>MAGI Message Bus</span>
             <div className="filter-bar">
-              {(['ALL', 'BALTHASAR', 'CASPER', 'MELCHIOR'] as const).map((f) => (
-                <button
-                  key={f}
-                  type="button"
-                  className={`filter-btn ${feedFilter === f ? 'active' : ''}`}
-                  onClick={() => setFeedFilter(f)}
-                >
-                  {f}
-                </button>
-              ))}
+              <button
+                type="button"
+                className={`filter-btn ${centerTab === 'comms' ? 'active' : ''}`}
+                onClick={() => setCenterTab('comms')}
+              >
+                Comms Bus
+              </button>
+              <button
+                type="button"
+                className={`filter-btn ${centerTab === 'requests' ? 'active' : ''}`}
+                onClick={() => setCenterTab('requests')}
+              >
+                Requests ({snapshot.approvals.filter((a) => a.status === 'PENDING').length})
+              </button>
             </div>
+            {centerTab === 'comms' && (
+              <div className="filter-bar">
+                {(['ALL', 'BALTHASAR', 'CASPER', 'MELCHIOR'] as const).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    className={`filter-btn ${feedFilter === f ? 'active' : ''}`}
+                    onClick={() => setFeedFilter(f)}
+                  >
+                    {f}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           <div className="panel-body">
-            {filteredMessages.map((msg, idx) => (
-              <div key={`${msg.id}-${msg.sender}-${idx}`} className="row-item">
-                <div className="row-head">
-                  <span style={{ color: 'var(--amber)' }}>
-                    {msg.sender} → {msg.recipient} [{msg.taskId}]
-                  </span>
-                  <span className="badge badge-na">{msg.type}</span>
+            {centerTab === 'comms' ? (
+              filteredMessages.map((msg, idx) => (
+                <div
+                  key={`${msg.id}-${msg.sender}-${idx}`}
+                  className={`row-item ${
+                    msg.sender === 'BALTHASAR'
+                      ? 'agent-balthasar'
+                      : msg.sender === 'CASPER'
+                        ? 'agent-casper'
+                        : 'agent-melchior'
+                  }`}
+                >
+                  <div className="row-head">
+                    <span className="mono-sm" style={{ color: 'var(--amber)', fontWeight: 700 }}>
+                      {msg.sender} → {msg.recipient} [{msg.taskId}]
+                    </span>
+                    <span className="badge badge-na">{msg.type}</span>
+                  </div>
+                  <div style={{ fontSize: 12.5 }}>{msg.summary}</div>
+                  {msg.requestedAction && <div className="mono-sm">ACTION: {msg.requestedAction}</div>}
                 </div>
-                <div style={{ fontSize: 12 }}>{msg.summary}</div>
-                {msg.requestedAction && (
-                  <div className="mono-sm">ACTION: {msg.requestedAction}</div>
-                )}
+              ))
+            ) : snapshot.approvals.length === 0 ? (
+              <div className="mono-sm">
+                No agent permission or feedback requests yet. Use the Requests &amp; Commands tab anytime to inspect
+                commands or send revision instructions.
               </div>
-            ))}
+            ) : (
+              snapshot.approvals.slice(0, 10).map((apr) => (
+                <ApprovalActionCard
+                  key={apr.id}
+                  apr={apr}
+                  disabled={Boolean(snapshot.pipeline?.active)}
+                  onResolve={(approvalId, decision, feedback) =>
+                    void window.magiApi
+                      ?.resolveApproval(approvalId, decision, feedback)
+                      .then((next) => {
+                        setSnapshot(next);
+                        setStatusBanner(`Request ${approvalId} -> ${decision}`);
+                      })
+                  }
+                />
+              ))
+            )}
           </div>
         </section>
 
-        {/* Bottom Right: Hardware Telemetry, Toolchains & Reports (Tabbed cleanly for zero overflow) */}
+        {/* Bottom Right: Commands Feed, Telemetry, Reports & Toolchains */}
         <section className="panel">
           <div className="panel-header">
-            <span>System &amp; Reports</span>
             <div className="filter-bar">
+              <button
+                type="button"
+                className={`filter-btn ${rightTab === 'commands' ? 'active' : ''}`}
+                onClick={() => setRightTab('commands')}
+              >
+                COMMANDS ({snapshot.commandLog.length})
+              </button>
               <button
                 type="button"
                 className={`filter-btn ${rightTab === 'telemetry' ? 'active' : ''}`}
                 onClick={() => setRightTab('telemetry')}
               >
-                SYS
+                SYS ({snapshot.appRamMb}MB)
               </button>
               <button
                 type="button"
@@ -952,11 +1062,53 @@ export default function App() {
                 className={`filter-btn ${rightTab === 'tools' ? 'active' : ''}`}
                 onClick={() => setRightTab('tools')}
               >
-                TOOLS/LOG
+                TOOLS
               </button>
             </div>
           </div>
           <div className="panel-body">
+            {rightTab === 'commands' &&
+              (snapshot.commandLog.length === 0 ? (
+                <div className="mono-sm">
+                  No CLI shell commands or file actions logged yet. Run a plan or task to watch real commands stream in.
+                </div>
+              ) : (
+                snapshot.commandLog.slice(0, 25).map((cmd) => (
+                  <div
+                    key={cmd.id}
+                    className={`row-item ${
+                      cmd.agent === 'BALTHASAR'
+                        ? 'agent-balthasar'
+                        : cmd.agent === 'CASPER'
+                          ? 'agent-casper'
+                          : cmd.agent === 'MELCHIOR'
+                            ? 'agent-melchior'
+                            : ''
+                    }`}
+                  >
+                    <div className="row-head">
+                      <span className="mono-sm" style={{ fontWeight: 700, color: 'var(--nerv-cyan)' }}>
+                        {cmd.agent} · {cmd.tool}
+                      </span>
+                      <span
+                        className={`badge ${
+                          cmd.status === 'DONE' || cmd.status === 'APPROVED'
+                            ? 'badge-ok'
+                            : cmd.status === 'ERROR' || cmd.status === 'REJECTED'
+                              ? 'badge-err'
+                              : 'badge-warn'
+                        }`}
+                      >
+                        {cmd.status}
+                      </span>
+                    </div>
+                    <div className="mono-sm" style={{ color: 'var(--text-main)' }}>
+                      {cmd.command}
+                    </div>
+                    {cmd.detail && <div className="mono-sm">{cmd.detail}</div>}
+                  </div>
+                ))
+              ))}
             {rightTab === 'telemetry' && (
               <div className="row-item">
                 <div className="row-head">
@@ -1019,6 +1171,10 @@ export default function App() {
                     CHANGED ({snapshot.git.changedFiles.length}): {snapshot.git.changedFiles.slice(0, 4).join(', ')}
                   </div>
                 )}
+                <div className="mono-sm">
+                  MAGI APP RAM: <strong style={{ color: 'var(--nerv-cyan)' }}>{snapshot.appRamMb} MB</strong> · Low-RAM
+                  Mode: {snapshot.settings.lowRamMode ? 'ON' : 'OFF'}
+                </div>
                 <div className="mono-sm">SRC: {snapshot.telemetry.source} · {snapshot.telemetry.note}</div>
               </div>
             )}

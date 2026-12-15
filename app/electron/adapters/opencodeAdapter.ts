@@ -185,7 +185,15 @@ export class OpenCodeAdapter {
   }
 
   async runPrompt(
-    opts: OpenCodeSessionOptions & { prompt: string }
+    opts: OpenCodeSessionOptions & {
+      prompt: string;
+      onToolEvent?: (ev: {
+        tool: string;
+        command: string;
+        status: 'RUNNING' | 'DONE' | 'ERROR';
+        detail: string;
+      }) => void;
+    }
   ): Promise<{ sessionId: string; status: number; responseText: string }> {
     if (!this.server) throw new Error('OpenCode server not running');
     this.turnInFlight = true;
@@ -213,22 +221,52 @@ export class OpenCodeAdapter {
         const parsed = (await msgRes.json()) as {
           data?: Array<{
             type?: string;
-            content?: Array<{ type?: string; text?: string }>;
+            content?: Array<{
+              type?: string;
+              text?: string;
+              name?: string;
+              toolName?: string;
+              input?: Record<string, unknown>;
+              state?: string;
+            }>;
           }>;
         };
         const assistantMsgs = (parsed.data ?? []).filter((m) => m.type === 'assistant');
-        const last = assistantMsgs[0];
-        if (last?.content) {
-          const textParts = last.content.filter((c) => c.type === 'text' && c.text).map((c) => c.text!);
-          const reasoningParts = last.content.filter((c) => c.type === 'reasoning' && c.text).map((c) => c.text!);
-          responseText = (textParts.length > 0 ? textParts : reasoningParts).join('\n').trim();
+        const allText: string[] = [];
+        const allReasoning: string[] = [];
+
+        for (const msg of assistantMsgs) {
+          for (const part of msg.content ?? []) {
+            if (part.type === 'text' && part.text) allText.push(part.text);
+            else if (part.type === 'reasoning' && part.text) allReasoning.push(part.text);
+            else if (part.type && /tool/i.test(part.type)) {
+              const tName = part.name ?? part.toolName ?? part.type;
+              const cmdStr =
+                typeof part.input?.command === 'string'
+                  ? part.input.command
+                  : typeof part.input?.filePath === 'string'
+                    ? part.input.filePath
+                    : JSON.stringify(part.input ?? {}).slice(0, 140);
+              opts.onToolEvent?.({
+                tool: tName,
+                command: cmdStr || tName,
+                status: part.state === 'error' ? 'ERROR' : 'DONE',
+                detail: `OpenCode (${opts.mode})`
+              });
+            }
+          }
         }
+        responseText = (allText.length > 0 ? allText : allReasoning).join('\n').trim();
       }
 
       return { sessionId, status: res.status, responseText };
     } finally {
       this.turnInFlight = false;
     }
+  }
+
+  getPid(): number | undefined {
+    return this.server?.pid;
   }
 
   stopServer(): void {

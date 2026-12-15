@@ -98,6 +98,7 @@ export interface AgentUnitState {
   activeTaskTitle: string | null;
   activeTaskStatus: string | null;
   isExecuting: boolean;
+  ramMb?: number | null;
   binary: BinaryStatus | null;
 }
 
@@ -110,14 +111,36 @@ export interface GitStatusSummary {
   recentCommits: string[];
 }
 
+export interface CommandLogEntry {
+  id: number;
+  ts: string;
+  projectId: string;
+  taskId: string | null;
+  agent: string;
+  tool: string;
+  command: string;
+  status: 'RUNNING' | 'DONE' | 'ERROR' | 'APPROVED' | 'REJECTED';
+  detail: string;
+}
+
 export interface ApprovalItem {
   id: string;
   projectId: string;
   taskId: string;
   agent: string;
-  kind: 'commandExecution' | 'fileChange' | 'gitMerge' | 'gitWorktree' | 'dependencyInstall' | 'destructiveAction';
+  kind:
+    | 'commandExecution'
+    | 'fileChange'
+    | 'gitMerge'
+    | 'gitWorktree'
+    | 'dependencyInstall'
+    | 'destructiveAction'
+    | 'planApproval'
+    | 'openCodePermission';
   summary: string;
-  status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'CANCELLED';
+  commandPreview?: string | null;
+  userFeedback?: string | null;
+  status: 'PENDING' | 'APPROVED' | 'DECLINED' | 'FEEDBACK' | 'CANCELLED';
   createdAt: string;
   resolvedAt: string | null;
 }
@@ -149,7 +172,9 @@ export interface PipelineState {
   promptId: string | null;
   plannerUsed: 'BALTHASAR_AGY' | 'CASPER_PLAN' | 'MELCHIOR_PLAN' | null;
   currentTaskId: string | null;
+  currentTaskTitle: string | null;
   currentAgent: AgentId | null;
+  phaseActionLabel: string | null;
   completedTasks: number;
   totalTasks: number;
   reviewCycle: number;
@@ -169,6 +194,7 @@ export interface MagiSettings {
   layoutMode: 'triangle' | 'anime';
   plannerPreference: 'auto' | 'agy' | 'casper' | 'melchior';
   autoApprovePlans: boolean;
+  lowRamMode: boolean;
 }
 
 export interface MagiSnapshot {
@@ -179,6 +205,7 @@ export interface MagiSnapshot {
   prompts: PromptRecord[];
   approvals: ApprovalItem[];
   auditLog: AuditEntry[];
+  commandLog: CommandLogEntry[];
   settings: MagiSettings;
   tasks: HubTask[];
   messages: HubMessage[];
@@ -190,6 +217,7 @@ export interface MagiSnapshot {
   openCodeRunning: boolean;
   mcpHub: { running: boolean; url: string | null; port: number | null };
   pipeline: PipelineState;
+  appRamMb: number;
   dbHealth: string;
   lastRefreshedAt: string;
 }

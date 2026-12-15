@@ -31,10 +31,12 @@ const packagedHub = path.join(exeDir, 'hub');
 const devHub = 'D:\\rohit1\\MAGI\\hub';
 const DEFAULT_HUB_ROOT = app.isPackaged && fs.existsSync(packagedHub) ? packagedHub : devHub;
 
-// Keep all Chromium/Electron userData & caches on D: drive
+// Keep all Chromium/Electron userData & caches on D: drive & constrain renderer JS memory
 const electronDataDir = path.join(DEFAULT_HUB_ROOT, '.magi-runtime', 'electron-userdata');
 fs.mkdirSync(electronDataDir, { recursive: true });
 app.setPath('userData', electronDataDir);
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=192');
+app.commandLine.appendSwitch('disable-http-cache');
 
 let mainWindow: BrowserWindow | null = null;
 let db: MagiDatabase | null = null;
@@ -49,8 +51,10 @@ let activityTracker: WorkspaceActivityTracker | null = null;
 let hubWatchers: fs.FSWatcher[] = [];
 let watchedHubRoot: string | null = null;
 let watchTimer: NodeJS.Timeout | null = null;
+let pushThrottleTimer: NodeJS.Timeout | null = null;
 let activeProjectId: string | null = null;
 let cachedEnv: Awaited<ReturnType<typeof detectEnvironment>> | null = null;
+let cachedGit: { root: string; ts: number; data: Awaited<ReturnType<typeof getGitOverview>> } | null = null;
 
 const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {
@@ -78,9 +82,29 @@ function getActiveHubRoot(): string {
 }
 
 function pushSnapshotToRenderer(): void {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    void buildSnapshot(false).then((snap) => mainWindow?.webContents.send('magi:snapshot-updated', snap));
-  }
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (pushThrottleTimer) return;
+  pushThrottleTimer = setTimeout(() => {
+    pushThrottleTimer = null;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void buildSnapshot(false).then((snap) => mainWindow?.webContents.send('magi:snapshot-updated', snap));
+    }
+  }, 260);
+}
+
+function makeToolLogger(agent: 'BALTHASAR' | 'CASPER' | 'MELCHIOR', projectId: string, taskId: string) {
+  return (ev: { tool: string; command: string; status: 'RUNNING' | 'DONE' | 'ERROR'; detail: string }) => {
+    db?.recordCommandLog({
+      projectId,
+      taskId,
+      agent,
+      tool: ev.tool,
+      command: ev.command,
+      status: ev.status,
+      detail: ev.detail
+    });
+    pushSnapshotToRenderer();
+  };
 }
 
 function scheduleSnapshotPush(): void {
@@ -190,23 +214,49 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
     }
   }
   const telemetry = helperClient?.getLatestTelemetry() ?? getTelemetrySample(helperFound);
-  const gitOverview = await getGitOverview(magiRoot);
-
-  const findActiveTask = (agent: string) =>
-    tasks.find((t) => t.assignedAgent === agent && (t.status === 'Running' || t.status === 'Assigned'));
-
-  const bTask = findActiveTask('BALTHASAR');
-  const cTask = findActiveTask('CASPER');
-  const mTask = findActiveTask('MELCHIOR');
+  const nowMs = Date.now();
+  if (!cachedGit || cachedGit.root !== magiRoot || forceDetect || nowMs - cachedGit.ts > 8000) {
+    cachedGit = { root: magiRoot, ts: nowMs, data: await getGitOverview(magiRoot) };
+  }
+  const gitOverview = cachedGit.data;
 
   const casperQuota = openCodeAdapter?.isRunning()
     ? openCodeAdapter.getQuota()
-    : { state: 'N/A' as const, detail: 'OpenCode server standby' };
+    : { state: 'N/A' as const, detail: currentSettings.lowRamMode ? 'Auto-unloaded (Low-RAM)' : 'OpenCode server standby' };
 
   const balthasarQuota = cachedEnv.agyCliPath
     ? balthasarRunner.getQuota()
     : { state: 'N/A' as const, detail: 'Install agy CLI for auto-control (or Handoff Mode)' };
   const pipeState = autoOrchestrator?.getState();
+  const appRamMb = Math.round(
+    app.getAppMetrics().reduce((sum, m) => sum + (m.memory?.workingSetSize ?? 0), 0) / 1024
+  );
+
+  const unitTaskFor = (unit: 'BALTHASAR' | 'CASPER' | 'MELCHIOR', liveRunning: boolean) => {
+    if (pipeState?.active && pipeState.currentAgent === unit) {
+      return {
+        id: pipeState.currentTaskId ?? pipeState.promptId,
+        title: pipeState.currentTaskTitle ?? pipeState.detail,
+        status: pipeState.phaseActionLabel ?? pipeState.stage
+      };
+    }
+    if (pipeState?.active && pipeState.currentAgent !== unit) {
+      return { id: null, title: null, status: null };
+    }
+    if (liveRunning) {
+      const runningTask = tasks.find((t) => t.assignedAgent === unit && t.status === 'Running');
+      return {
+        id: runningTask?.id ?? 'MANUAL-RUN',
+        title: runningTask?.title ?? 'Running interactive command',
+        status: 'Running'
+      };
+    }
+    return { id: null, title: null, status: null };
+  };
+
+  const bUnit = unitTaskFor('BALTHASAR', balthasarRunner.isExecuting());
+  const cUnit = unitTaskFor('CASPER', Boolean(openCodeAdapter?.isTurnRunning()));
+  const mUnit = unitTaskFor('MELCHIOR', Boolean(codexRunner?.isExecuting()));
 
   const agents: AgentUnitState[] = [
     {
@@ -217,14 +267,11 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       connection: cachedEnv.melchior.found ? 'READY' : 'MISSING',
       quotaState: 'N/A',
       quotaDetail: cachedEnv.melchior.found ? 'Codex CLI connected' : 'CLI not resolved',
-      activeTaskId: mTask?.id ?? (pipeState?.active && pipeState.currentAgent === 'MELCHIOR' ? pipeState.currentTaskId : null),
-      activeTaskTitle: mTask?.title ?? (pipeState?.active && pipeState.currentAgent === 'MELCHIOR' ? pipeState.detail : null),
-      activeTaskStatus: mTask?.status ?? null,
-      isExecuting: Boolean(
-        codexRunner?.isExecuting() ||
-          (pipeState?.active && pipeState.currentAgent === 'MELCHIOR') ||
-          activityTracker?.isRecentlyActive('MELCHIOR')
-      ),
+      activeTaskId: mUnit.id,
+      activeTaskTitle: mUnit.title,
+      activeTaskStatus: mUnit.status,
+      isExecuting: Boolean(codexRunner?.isExecuting() || (pipeState?.active && pipeState.currentAgent === 'MELCHIOR')),
+      ramMb: codexRunner?.getPid() ? 1 : null,
       binary: cachedEnv.melchior
     },
     {
@@ -235,14 +282,11 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       connection: cachedEnv.agyCliPath ? 'READY' : cachedEnv.balthasar.found ? 'HANDOFF_ONLY' : 'MISSING',
       quotaState: balthasarQuota.state,
       quotaDetail: balthasarQuota.detail,
-      activeTaskId: bTask?.id ?? (pipeState?.active && pipeState.currentAgent === 'BALTHASAR' ? pipeState.promptId : null),
-      activeTaskTitle: bTask?.title ?? (pipeState?.active && pipeState.currentAgent === 'BALTHASAR' ? pipeState.detail : null),
-      activeTaskStatus: bTask?.status ?? null,
-      isExecuting: Boolean(
-        balthasarRunner.isExecuting() ||
-          (pipeState?.active && pipeState.currentAgent === 'BALTHASAR') ||
-          activityTracker?.isRecentlyActive('BALTHASAR')
-      ),
+      activeTaskId: bUnit.id,
+      activeTaskTitle: bUnit.title,
+      activeTaskStatus: bUnit.status,
+      isExecuting: Boolean(balthasarRunner.isExecuting() || (pipeState?.active && pipeState.currentAgent === 'BALTHASAR')),
+      ramMb: balthasarRunner.getPid() ? 1 : null,
       binary: cachedEnv.balthasar
     },
     {
@@ -253,17 +297,16 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       connection: cachedEnv.casper.found ? 'READY' : 'MISSING',
       quotaState: casperQuota.state,
       quotaDetail: casperQuota.detail,
-      activeTaskId: cTask?.id ?? (pipeState?.active && pipeState.currentAgent === 'CASPER' ? pipeState.currentTaskId : null),
-      activeTaskTitle: cTask?.title ?? (pipeState?.active && pipeState.currentAgent === 'CASPER' ? pipeState.detail : null),
-      activeTaskStatus: cTask?.status ?? null,
-      isExecuting: Boolean(
-        openCodeAdapter?.isTurnRunning() ||
-          (pipeState?.active && pipeState.currentAgent === 'CASPER') ||
-          activityTracker?.isRecentlyActive('CASPER')
-      ),
+      activeTaskId: cUnit.id,
+      activeTaskTitle: cUnit.title,
+      activeTaskStatus: cUnit.status,
+      isExecuting: Boolean(openCodeAdapter?.isTurnRunning() || (pipeState?.active && pipeState.currentAgent === 'CASPER')),
+      ramMb: openCodeAdapter?.getPid() ? 1 : null,
       binary: cachedEnv.casper
     }
   ];
+
+  const commandLog = activeId ? db.listCommandLog(activeId, 60) : [];
 
   return {
     hubRoot,
@@ -273,10 +316,11 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
     prompts,
     approvals,
     auditLog,
+    commandLog,
     settings: currentSettings,
     tasks,
-    messages,
-    reports,
+    messages: messages.slice(0, 45),
+    reports: reports.slice(0, 35),
     agents,
     toolchains: cachedEnv.toolchains,
     telemetry,
@@ -296,7 +340,9 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       promptId: null,
       plannerUsed: null,
       currentTaskId: null,
+      currentTaskTitle: null,
       currentAgent: null,
+      phaseActionLabel: null,
       completedTasks: 0,
       totalTasks: 0,
       reviewCycle: 0,
@@ -304,6 +350,7 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       finalReportPath: null,
       error: null
     },
+    appRamMb,
     dbHealth: db.quickCheck(),
     lastRefreshedAt: new Date().toISOString()
   };
@@ -387,6 +434,13 @@ app.whenReady().then(() => {
       return codexRunner;
     },
     ensureOpenCode: ensureOpenCodeRunning,
+    unloadIdleOpenCode: () => {
+      if (openCodeAdapter?.isRunning() && !openCodeAdapter.isTurnRunning()) {
+        openCodeAdapter.stopServer();
+        db?.logAudit('SYSTEM', 'LOW_RAM_UNLOAD', 'Stopped idle opencode serve to free RAM');
+        pushSnapshotToRenderer();
+      }
+    },
     ensureMcpHub: ensureMcpHubRunning,
     getSettings: () => db!.getSettings(),
     pushSnapshot: pushSnapshotToRenderer
@@ -434,9 +488,39 @@ app.whenReady().then(() => {
     if (!cachedEnv) await buildSnapshot(true);
     const active = getActiveProjectRecord();
     if (!active) throw new Error('No active project');
+    for (const apr of db.listApprovals(active.id)) {
+      if (apr.status === 'PENDING' && apr.kind === 'planApproval' && apr.taskId === promptId) {
+        db.resolveApproval(apr.id, 'APPROVED');
+      }
+    }
     if (autoOrchestrator && !autoOrchestrator.isRunning()) {
       void autoOrchestrator.executeApprovedPlan(active, promptId);
     }
+    return buildSnapshot(false);
+  });
+  ipcMain.handle(
+    'magi:submit-feedback',
+    async (_evt, payload: { promptId: string; taskId?: string | null; feedback: string }) => {
+      if (!db) throw new Error('DB missing');
+      if (!cachedEnv) await buildSnapshot(true);
+      const active = getActiveProjectRecord();
+      if (!active) throw new Error('No active project');
+      const feedback = payload.feedback.trim();
+      if (!feedback) return buildSnapshot(false);
+      if (autoOrchestrator && !autoOrchestrator.isRunning()) {
+        void autoOrchestrator.applyUserFeedback(active, payload.promptId, feedback, payload.taskId);
+      }
+      return buildSnapshot(false);
+    }
+  );
+  ipcMain.handle('magi:free-idle-ram', async () => {
+    if (openCodeAdapter?.isRunning() && !openCodeAdapter.isTurnRunning()) {
+      openCodeAdapter.stopServer();
+    }
+    if (!balthasarRunner.isExecuting()) {
+      balthasarRunner.stop();
+    }
+    db?.logAudit('USER', 'FREE_IDLE_RAM', 'Unloaded idle OpenCode/agent processes');
     return buildSnapshot(false);
   });
   ipcMain.handle('magi:get-balthasar-packet', (_evt, promptId: string) => {
@@ -484,21 +568,42 @@ app.whenReady().then(() => {
       return { ok: true, errors: [], snapshot };
     }
   );
-  ipcMain.handle('magi:resolve-approval', async (_evt, payload: { approvalId: string; decision: 'APPROVED' | 'DECLINED' }) => {
-    if (!db) throw new Error('DB missing');
-    const projects = db.listProjects();
-    const targetId = activeProjectId ?? projects[0]?.id;
-    const item = targetId ? db.listApprovals(targetId).find((a) => a.id === payload.approvalId) : undefined;
-    const resolved = db.resolveApproval(payload.approvalId, payload.decision);
+  ipcMain.handle(
+    'magi:resolve-approval',
+    async (
+      _evt,
+      payload: { approvalId: string; decision: 'APPROVED' | 'DECLINED' | 'FEEDBACK'; feedback?: string }
+    ) => {
+      if (!db) throw new Error('DB missing');
+      const active = getActiveProjectRecord();
+      const targetId = active?.id;
+      const item = targetId ? db.listApprovals(targetId).find((a) => a.id === payload.approvalId) : undefined;
+      const resolved = db.resolveApproval(payload.approvalId, payload.decision, payload.feedback);
 
-    if (resolved && payload.decision === 'APPROVED' && item?.kind === 'gitWorktree') {
-      const magiRoot = path.dirname(getActiveHubRoot());
-      const agent = item.agent.toLowerCase() === 'casper' ? 'casper' : 'melchior';
-      await createTaskWorktree(magiRoot, agent, item.taskId);
-      db.logAudit('SYSTEM', 'WORKTREE_CREATED', `Created ${agent}/${item.taskId} worktree`);
+      if (resolved && item) {
+        if (payload.decision === 'APPROVED' && item.kind === 'gitWorktree') {
+          const magiRoot = path.dirname(getActiveHubRoot());
+          const agent = item.agent.toLowerCase() === 'casper' ? 'casper' : 'melchior';
+          await createTaskWorktree(magiRoot, agent, item.taskId);
+          db.logAudit('SYSTEM', 'WORKTREE_CREATED', `Created ${agent}/${item.taskId} worktree`);
+        } else if (item.kind === 'planApproval' && active) {
+          if (payload.decision === 'APPROVED' && autoOrchestrator && !autoOrchestrator.isRunning()) {
+            void autoOrchestrator.executeApprovedPlan(active, item.taskId);
+          } else if (payload.decision === 'DECLINED') {
+            db.updatePromptStatus(item.taskId, 'FAILED');
+          } else if (
+            payload.decision === 'FEEDBACK' &&
+            payload.feedback?.trim() &&
+            autoOrchestrator &&
+            !autoOrchestrator.isRunning()
+          ) {
+            void autoOrchestrator.applyUserFeedback(active, item.taskId, payload.feedback.trim());
+          }
+        }
+      }
+      return buildSnapshot(false);
     }
-    return buildSnapshot(false);
-  });
+  );
   ipcMain.handle('magi:request-worktree', (_evt, payload: { taskId: string; agent: 'melchior' | 'casper' }) => {
     if (!db) throw new Error('DB missing');
     const projects = db.listProjects();
@@ -588,7 +693,8 @@ app.whenReady().then(() => {
           title: payload.title,
           directory: magiRoot,
           mode: payload.mode ?? 'plan',
-          prompt: payload.prompt
+          prompt: payload.prompt,
+          onToolEvent: makeToolLogger('CASPER', active?.id ?? 'MAGI', payload.title)
         });
         pushSnapshotToRenderer();
         const res = await runPromise;
@@ -641,7 +747,13 @@ app.whenReady().then(() => {
 
     try {
       db?.logAudit('MELCHIOR', 'CODEX_RUN_START', payload.title);
-      const runPromise = codexRunner.runPrompt(magiRoot, payload.prompt);
+      const runPromise = codexRunner.runPrompt(
+        magiRoot,
+        payload.prompt,
+        240_000,
+        undefined,
+        makeToolLogger('MELCHIOR', active?.id ?? 'MAGI', payload.title)
+      );
       pushSnapshotToRenderer();
       const res = await runPromise;
 
@@ -687,7 +799,8 @@ app.whenReady().then(() => {
         db?.logAudit('BALTHASAR', 'AGY_RUN_START', payload.title);
         const runPromise = balthasarRunner.runPrompt(magiRoot, payload.prompt, {
           mode: payload.mode ?? 'plan',
-          disableSlashCommands: (payload.mode ?? 'plan') === 'plan'
+          disableSlashCommands: (payload.mode ?? 'plan') === 'plan',
+          onToolEvent: makeToolLogger('BALTHASAR', active?.id ?? 'MAGI', payload.title)
         });
         pushSnapshotToRenderer();
         const res = await runPromise;

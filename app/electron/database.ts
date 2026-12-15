@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { redactSecrets } from './redact';
-import type { ApprovalItem, AuditEntry, MagiSettings, ProjectRecord, PromptRecord } from './types';
+import type { ApprovalItem, AuditEntry, CommandLogEntry, MagiSettings, ProjectRecord, PromptRecord } from './types';
 
 const DEFAULT_SETTINGS: MagiSettings = {
   bootSplashEnabled: true,
@@ -14,7 +14,8 @@ const DEFAULT_SETTINGS: MagiSettings = {
   antigravityMode: 'agy_cli',
   layoutMode: 'triangle',
   plannerPreference: 'auto',
-  autoApprovePlans: false
+  autoApprovePlans: false,
+  lowRamMode: true
 };
 
 export class MagiDatabase {
@@ -69,9 +70,23 @@ export class MagiDatabase {
         agent TEXT NOT NULL,
         kind TEXT NOT NULL,
         summary TEXT NOT NULL,
+        command_preview TEXT,
+        user_feedback TEXT,
         status TEXT NOT NULL,
         created_at TEXT NOT NULL,
         resolved_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS command_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts TEXT NOT NULL,
+        project_id TEXT NOT NULL,
+        task_id TEXT,
+        agent TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        command TEXT NOT NULL,
+        status TEXT NOT NULL,
+        detail TEXT NOT NULL
       );
 
       CREATE TABLE IF NOT EXISTS settings (
@@ -79,6 +94,15 @@ export class MagiDatabase {
         value TEXT NOT NULL
       );
     `);
+
+    const cols = this.db.prepare('PRAGMA table_info(approvals)').all() as Array<{ name: string }>;
+    const colSet = new Set(cols.map((c) => c.name));
+    if (!colSet.has('command_preview')) {
+      this.db.exec('ALTER TABLE approvals ADD COLUMN command_preview TEXT');
+    }
+    if (!colSet.has('user_feedback')) {
+      this.db.exec('ALTER TABLE approvals ADD COLUMN user_feedback TEXT');
+    }
   }
 
   private seedDefaultProject(hubRoot: string): void {
@@ -192,40 +216,96 @@ export class MagiDatabase {
     taskId: string,
     agent: string,
     kind: ApprovalItem['kind'],
-    summary: string
+    summary: string,
+    commandPreview?: string | null
   ): ApprovalItem {
     const id = `APR-${Date.now().toString(36).toUpperCase()}`;
     const now = new Date().toISOString();
+    const cleanSummary = redactSecrets(summary);
+    const cleanCmd = commandPreview ? redactSecrets(commandPreview) : null;
     this.db
       .prepare(
-        `INSERT INTO approvals (id, project_id, task_id, agent, kind, summary, status, created_at, resolved_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, NULL)`
+        `INSERT INTO approvals (id, project_id, task_id, agent, kind, summary, command_preview, user_feedback, status, created_at, resolved_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 'PENDING', ?, NULL)`
       )
-      .run(id, projectId, taskId, agent, kind, summary, now);
-    this.logAudit(agent, 'APPROVAL_REQUESTED', `${id} (${kind}): ${summary}`);
-    return { id, projectId, taskId, agent, kind, summary, status: 'PENDING', createdAt: now, resolvedAt: null };
+      .run(id, projectId, taskId, agent, kind, cleanSummary, cleanCmd, now);
+    this.logAudit(agent, 'APPROVAL_REQUESTED', `${id} (${kind}): ${cleanSummary}`);
+    return {
+      id,
+      projectId,
+      taskId,
+      agent,
+      kind,
+      summary: cleanSummary,
+      commandPreview: cleanCmd,
+      userFeedback: null,
+      status: 'PENDING',
+      createdAt: now,
+      resolvedAt: null
+    };
   }
 
   listApprovals(projectId: string): ApprovalItem[] {
     return this.db
       .prepare(
-        `SELECT id, project_id as projectId, task_id as taskId, agent, kind, summary, status,
+        `SELECT id, project_id as projectId, task_id as taskId, agent, kind, summary,
+                command_preview as commandPreview, user_feedback as userFeedback, status,
                 created_at as createdAt, resolved_at as resolvedAt
-         FROM approvals WHERE project_id = ? ORDER BY created_at DESC LIMIT 25`
+         FROM approvals WHERE project_id = ? ORDER BY created_at DESC LIMIT 30`
       )
       .all(projectId) as unknown as ApprovalItem[];
   }
 
-  resolveApproval(approvalId: string, decision: 'APPROVED' | 'DECLINED' | 'CANCELLED'): boolean {
+  resolveApproval(
+    approvalId: string,
+    decision: 'APPROVED' | 'DECLINED' | 'FEEDBACK' | 'CANCELLED',
+    userFeedback?: string
+  ): boolean {
     const now = new Date().toISOString();
+    const cleanFeedback = userFeedback?.trim() ? redactSecrets(userFeedback.trim()) : null;
     const res = this.db
-      .prepare("UPDATE approvals SET status = ?, resolved_at = ? WHERE id = ? AND status = 'PENDING'")
-      .run(decision, now, approvalId);
+      .prepare("UPDATE approvals SET status = ?, user_feedback = ?, resolved_at = ? WHERE id = ? AND status = 'PENDING'")
+      .run(decision, cleanFeedback, now, approvalId);
     if (res.changes > 0) {
-      this.logAudit('USER', 'APPROVAL_RESOLVED', `${approvalId} -> ${decision}`);
+      this.logAudit('USER', 'APPROVAL_RESOLVED', `${approvalId} -> ${decision}${cleanFeedback ? `: ${cleanFeedback.slice(0, 120)}` : ''}`);
       return true;
     }
     return false;
+  }
+
+  recordCommandLog(entry: {
+    projectId: string;
+    taskId?: string | null;
+    agent: string;
+    tool: string;
+    command: string;
+    status: CommandLogEntry['status'];
+    detail: string;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO command_log (ts, project_id, task_id, agent, tool, command, status, detail)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        new Date().toISOString(),
+        entry.projectId,
+        entry.taskId ?? null,
+        entry.agent,
+        entry.tool,
+        redactSecrets(entry.command).slice(0, 400),
+        entry.status,
+        redactSecrets(entry.detail).slice(0, 600)
+      );
+  }
+
+  listCommandLog(projectId: string, limit = 60): CommandLogEntry[] {
+    return this.db
+      .prepare(
+        `SELECT id, ts, project_id as projectId, task_id as taskId, agent, tool, command, status, detail
+         FROM command_log WHERE project_id = ? ORDER BY id DESC LIMIT ?`
+      )
+      .all(projectId, limit) as unknown as CommandLogEntry[];
   }
 
   listAuditLog(limit = 20): AuditEntry[] {
@@ -247,7 +327,8 @@ export class MagiDatabase {
   clearProjectMemory(projectId: string): void {
     this.db.prepare('DELETE FROM prompts WHERE project_id = ?').run(projectId);
     this.db.prepare('DELETE FROM approvals WHERE project_id = ?').run(projectId);
-    this.logAudit('USER', 'MEMORY_CLEARED', `Cleared prompts and approvals for ${projectId}`);
+    this.db.prepare('DELETE FROM command_log WHERE project_id = ?').run(projectId);
+    this.logAudit('USER', 'MEMORY_CLEARED', `Cleared prompts, approvals, and command history for ${projectId}`);
   }
 
   getSettings(): MagiSettings {
@@ -277,7 +358,8 @@ export class MagiDatabase {
         map.get('plannerPreference') === 'melchior'
           ? (map.get('plannerPreference') as MagiSettings['plannerPreference'])
           : 'auto',
-      autoApprovePlans: map.get('autoApprovePlans') === 'true'
+      autoApprovePlans: map.get('autoApprovePlans') === 'true',
+      lowRamMode: map.has('lowRamMode') ? map.get('lowRamMode') === 'true' : DEFAULT_SETTINGS.lowRamMode
     };
   }
 

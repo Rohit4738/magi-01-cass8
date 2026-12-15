@@ -78,9 +78,6 @@ export function parseAgyUsageOutput(raw: string): { state: QuotaState; detail: s
   if (lines.length === 0) {
     return { state: 'N/A', detail: 'agy usage returned empty output' };
   }
-  if (/not logged in|login|unauthorized|unauthenticated/i.test(raw)) {
-    return { state: 'AUTH', detail: 'Run `agy login` to authenticate Antigravity CLI' };
-  }
 
   const entries: Array<{ label: string; pctLeft: number }> = [];
   for (const line of lines) {
@@ -97,6 +94,9 @@ export function parseAgyUsageOutput(raw: string): { state: QuotaState; detail: s
   }
 
   if (entries.length === 0) {
+    if (/not logged in|agy login|unauthorized|unauthenticated/i.test(raw)) {
+      return { state: 'AUTH', detail: 'Run `agy login` to authenticate Antigravity CLI' };
+    }
     return { state: 'N/A', detail: lines[0] ?? 'agy CLI ready' };
   }
 
@@ -130,6 +130,10 @@ export class BalthasarRunner {
 
   isExecuting(): boolean {
     return this.running;
+  }
+
+  getPid(): number | undefined {
+    return this.proc?.pid;
   }
 
   getQuota(): { state: QuotaState; detail: string } {
@@ -192,6 +196,12 @@ export class BalthasarRunner {
       disableSlashCommands?: boolean;
       jsonSchema?: Record<string, unknown>;
       onProgress?: (detail: string) => void;
+      onToolEvent?: (ev: {
+        tool: string;
+        command: string;
+        status: 'RUNNING' | 'DONE' | 'ERROR';
+        detail: string;
+      }) => void;
     }
   ): Promise<BalthasarRunResult> {
     if (this.running) {
@@ -270,19 +280,37 @@ export class BalthasarRunner {
           if (ev.event === 'step_update' && ev.step_update) {
             const su = ev.step_update;
             if (su.text_delta) streamedText += su.text_delta;
-            if (su.step_type === 'tool' && su.state === 'ACTIVE') {
+            if (su.step_type === 'tool') {
               const params = su.tool_info?.parameters;
               const target =
                 typeof params?.CommandLine === 'string'
-                  ? params.CommandLine.slice(0, 48)
+                  ? params.CommandLine
                   : typeof params?.query === 'string'
-                    ? params.query.slice(0, 48)
+                    ? params.query
                     : typeof params?.Url === 'string'
-                      ? params.Url.slice(0, 48)
+                      ? params.Url
                       : typeof params?.Path === 'string'
-                        ? params.Path.slice(0, 48)
-                        : '';
-              opts?.onProgress?.(`Running ${su.tool_name ?? 'tool'}${target ? ` (${target})` : ''}...`);
+                        ? params.Path
+                        : typeof params?.TargetFile === 'string'
+                          ? params.TargetFile
+                          : JSON.stringify(params ?? {}).slice(0, 120);
+              const toolName = su.tool_name ?? 'tool';
+              if (su.state === 'ACTIVE') {
+                opts?.onProgress?.(`Running ${toolName}${target ? ` (${target.slice(0, 48)})` : ''}...`);
+                opts?.onToolEvent?.({
+                  tool: toolName,
+                  command: target || toolName,
+                  status: 'RUNNING',
+                  detail: `Started ${toolName}`
+                });
+              } else if (su.state === 'DONE' || su.state === 'ERROR') {
+                opts?.onToolEvent?.({
+                  tool: toolName,
+                  command: target || toolName,
+                  status: su.state === 'ERROR' ? 'ERROR' : 'DONE',
+                  detail: su.tool_info?.error?.message ?? (su.state === 'DONE' ? 'Completed' : 'Tool error')
+                });
+              }
             } else if (su.step_type === 'agent_response') {
               opts?.onProgress?.('Drafting structured response...');
             }

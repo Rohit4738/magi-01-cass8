@@ -155,6 +155,59 @@ export function ensureHubInitialized(hubRoot: string, projectName: string, rootP
       'utf-8'
     );
   }
+
+  const guidePath = path.join(hubRoot, '06_CONTEXT', 'OPENCODE-GUIDE.md');
+  if (!fs.existsSync(guidePath)) {
+    fs.writeFileSync(guidePath, buildOpenCodeFieldGuide(rootPath, projectName), 'utf-8');
+  }
+}
+
+export function buildOpenCodeFieldGuide(rootPath: string, projectName: string): string {
+  return [
+    `# CASPER (OpenCode) Execution Field Guide — ${projectName}`,
+    `1. READ FIRST: Inspect existing files in "${rootPath}" and "hub/06_CONTEXT/PROJECT-STATE.md" BEFORE editing.`,
+    `2. NEVER RESTART FROM SCRATCH: Extend and fix existing modules; keep MELCHIOR's working architecture intact.`,
+    `3. STAY IN WORKSPACE: Never browse or run installers on C:\\, Program Files, AppData, or external repos.`,
+    `4. RESPECT FILE OWNERSHIP: Edit ONLY your task's requiredFiles (unless reviewing in read-only plan mode).`,
+    `5. VERIFY WITH REAL CHECKS: Run project typecheck/tests, record exact commands run and changed files, and never guess success.`
+  ].join('\n');
+}
+
+export function writeSharedProjectState(
+  hubRoot: string,
+  state: {
+    projectName: string;
+    rootPath: string;
+    goal: string;
+    architectureNotes?: string;
+    completedTasks: Array<{ id: string; agent: string; title: string; files: string[]; summary: string }>;
+    openBlockers: string[];
+  }
+): string {
+  ensureHubInitialized(hubRoot, state.projectName, state.rootPath);
+  const tree = summarizeWorkspaceTree(state.rootPath, 45);
+  const lines = [
+    `# Shared MAGI Project State — ${state.projectName}`,
+    `- Root: ${state.rootPath}`,
+    `- Goal: ${state.goal.slice(0, 320)}`,
+    state.architectureNotes ? `- Architecture: ${state.architectureNotes.slice(0, 360)}` : '',
+    ``,
+    `## Workspace Layout`,
+    tree,
+    ``,
+    `## Completed Tasks (${state.completedTasks.length})`,
+    ...(state.completedTasks.length > 0
+      ? state.completedTasks.slice(-6).map((t) => `- ${t.id} [${t.agent}] ${t.title} (${t.files.join(', ') || 'workspace'}): ${t.summary.slice(0, 140)}`)
+      : ['- (None yet)']),
+    ...(state.openBlockers.length > 0 ? ['', '## Open Blockers', ...state.openBlockers.slice(0, 5).map((b) => `- ${b.slice(0, 180)}`)] : [])
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 2600);
+
+  const outPath = path.join(hubRoot, '06_CONTEXT', 'PROJECT-STATE.md');
+  fs.writeFileSync(outPath, lines, 'utf-8');
+  return lines;
 }
 
 export function recordAgentExchange(

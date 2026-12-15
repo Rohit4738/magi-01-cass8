@@ -7,12 +7,14 @@ import type { OpenCodeAdapter } from './adapters/opencodeAdapter';
 import { buildTaskContextSlice } from './contextSlicer';
 import type { MagiDatabase } from './database';
 import {
+  buildOpenCodeFieldGuide,
   ensureHubInitialized,
   readHubMessages,
   readHubTasks,
   recordAgentExchange,
   summarizeWorkspaceTree,
-  updateHubTask
+  updateHubTask,
+  writeSharedProjectState
 } from './hubSync';
 import { validateBalthasarPlan, type BalthasarPlanPayload, type PlannedTaskInput } from './plannerBridge';
 import type {
@@ -28,6 +30,7 @@ export interface OrchestratorDeps {
   getBalthasar: () => BalthasarRunner;
   getCodex: () => CodexRunner | null;
   ensureOpenCode: () => Promise<OpenCodeAdapter | null>;
+  unloadIdleOpenCode?: () => void;
   ensureMcpHub: () => Promise<void>;
   getSettings: () => MagiSettings;
   pushSnapshot: () => void;
@@ -167,7 +170,9 @@ export class AutoOrchestrator {
     promptId: null,
     plannerUsed: null,
     currentTaskId: null,
+    currentTaskTitle: null,
     currentAgent: null,
+    phaseActionLabel: null,
     completedTasks: 0,
     totalTasks: 0,
     reviewCycle: 0,
@@ -235,6 +240,52 @@ export class AutoOrchestrator {
     }
   }
 
+  async applyUserFeedback(
+    project: ProjectRecord,
+    promptId: string,
+    feedback: string,
+    taskId?: string | null
+  ): Promise<void> {
+    if (this.state.active) {
+      throw new Error('Wait for the current step to pause/stop or click Stop Pipeline before revising.');
+    }
+    const db = this.deps.db();
+    const promptRec = db.listPrompts(project.id).find((p) => p.id === promptId);
+    if (!promptRec) throw new Error(`Prompt ${promptId} not found`);
+
+    db.recordCommandLog({
+      projectId: project.id,
+      taskId: taskId ?? promptId,
+      agent: 'USER',
+      tool: 'feedback',
+      command: feedback,
+      status: 'APPROVED',
+      detail: 'Operator sent revision feedback'
+    });
+
+    recordAgentExchange(project.hubPath, {
+      projectId: project.id,
+      taskId: taskId ?? promptId,
+      sender: 'BALTHASAR',
+      recipient: 'ALL',
+      type: 'DECISION_REQUEST',
+      summary: `User feedback received: ${feedback.slice(0, 200)}`,
+      reportTitle: `Operator Feedback // ${taskId ?? promptId}`,
+      reportBody: feedback
+    });
+
+    // If re-revising an unstarted/planned prompt or general feedback without specific task, re-plan incorporating feedback
+    this.abortRequested = false;
+    const updatedOriginal = `${promptRec.originalPrompt}\n\n[Operator Direction / Revision]: ${feedback}`;
+    const run = this.executePlanningFlow(project, promptId, updatedOriginal);
+    this.runningPromise = run;
+    try {
+      await run;
+    } finally {
+      this.runningPromise = null;
+    }
+  }
+
   private async selectPlanner(settings: MagiSettings): Promise<'BALTHASAR_AGY' | 'CASPER_PLAN' | 'MELCHIOR_PLAN'> {
     const balthasar = this.deps.getBalthasar();
     const codex = this.deps.getCodex();
@@ -253,6 +304,8 @@ export class AutoOrchestrator {
   private async runSingleUnit(
     agent: AgentId,
     mode: 'plan' | 'build' | 'auto',
+    projectId: string,
+    taskId: string,
     projectRoot: string,
     title: string,
     prompt: string,
@@ -260,11 +313,34 @@ export class AutoOrchestrator {
   ): Promise<{ ok: boolean; output: string; error?: string }> {
     if (this.abortRequested) return { ok: false, output: '', error: 'Aborted' };
 
+    const db = this.deps.db();
+    const settings = this.deps.getSettings();
+    if (settings.lowRamMode && agent !== 'CASPER') {
+      this.deps.unloadIdleOpenCode?.();
+    }
+
     this.updateState({ currentAgent: agent });
     const progressCb = (stepDetail: string) => {
       if (!this.abortRequested) {
         this.updateState({ detail: `${agent}: ${stepDetail}` });
       }
+    };
+    const toolCb = (ev: {
+      tool: string;
+      command: string;
+      status: 'RUNNING' | 'DONE' | 'ERROR';
+      detail: string;
+    }) => {
+      db.recordCommandLog({
+        projectId,
+        taskId,
+        agent,
+        tool: ev.tool,
+        command: ev.command,
+        status: ev.status,
+        detail: ev.detail
+      });
+      this.deps.pushSnapshot();
     };
 
     if (agent === 'BALTHASAR') {
@@ -275,7 +351,8 @@ export class AutoOrchestrator {
           timeoutMs: extraOpts?.timeoutMs ?? 240_000,
           disableSlashCommands: extraOpts?.disableSlashCommands,
           jsonSchema: extraOpts?.jsonSchema,
-          onProgress: progressCb
+          onProgress: progressCb,
+          onToolEvent: toolCb
         });
         if (!res.authRequired) {
           return { ok: res.ok, output: res.outputText, error: res.error };
@@ -284,7 +361,7 @@ export class AutoOrchestrator {
       // Transparent fallback to MELCHIOR if agy is unavailable/unauthenticated for build steps
       const codex = this.deps.getCodex();
       if (codex) {
-        const res = await codex.runPrompt(projectRoot, prompt, extraOpts?.timeoutMs ?? 240_000, progressCb);
+        const res = await codex.runPrompt(projectRoot, prompt, extraOpts?.timeoutMs ?? 240_000, progressCb, toolCb);
         return { ok: res.ok, output: res.outputText, error: res.error };
       }
       return { ok: false, output: '', error: 'BALTHASAR agy CLI requires login or fallback unavailable' };
@@ -298,7 +375,8 @@ export class AutoOrchestrator {
         title,
         directory: projectRoot,
         mode: mode === 'build' ? 'build' : 'plan',
-        prompt
+        prompt,
+        onToolEvent: toolCb
       });
       await oc.pollQuota(projectRoot).catch(() => {});
       const ok = res.status >= 200 && res.status < 300;
@@ -307,11 +385,15 @@ export class AutoOrchestrator {
 
     const codex = this.deps.getCodex();
     if (!codex) return { ok: false, output: '', error: 'Codex CLI not available' };
-    const res = await codex.runPrompt(projectRoot, prompt, extraOpts?.timeoutMs ?? 240_000, progressCb);
+    const res = await codex.runPrompt(projectRoot, prompt, extraOpts?.timeoutMs ?? 240_000, progressCb, toolCb);
     return { ok: res.ok, output: res.outputText, error: res.error };
   }
 
-  private async executePlanningFlow(project: ProjectRecord, promptId: string): Promise<void> {
+  private async executePlanningFlow(
+    project: ProjectRecord,
+    promptId: string,
+    overrideObjective?: string
+  ): Promise<void> {
     const db = this.deps.db();
     const settings = this.deps.getSettings();
     const promptRec = db.listPrompts(project.id).find((p) => p.id === promptId);
@@ -330,8 +412,10 @@ export class AutoOrchestrator {
         stage: 'PLANNING',
         promptId,
         plannerUsed: planner,
-        currentTaskId: null,
+        currentTaskId: promptId,
+        currentTaskTitle: 'Analyzing & breaking objective into agent tasks',
         currentAgent: plannerAgent,
+        phaseActionLabel: 'Planning Architecture & Tasks',
         completedTasks: 0,
         totalTasks: 0,
         reviewCycle: 0,
@@ -342,16 +426,20 @@ export class AutoOrchestrator {
 
       const workspaceTree = summarizeWorkspaceTree(project.rootPath, 75);
       const shortPrefix = promptId.replace(/[^A-Za-z0-9]/g, '').slice(-5) || 'P1';
+      const objectiveText = overrideObjective ?? promptRec.originalPrompt;
+      const casperGuideSnippet =
+        plannerAgent === 'CASPER' ? `\n\n${buildOpenCodeFieldGuide(project.rootPath, project.name)}` : '';
       const architectPrompt = [
         `You are BALTHASAR, Lead Architect of MAGI. This is a READ-ONLY planning step: do NOT create, edit, or delete files.`,
         `Project: ${project.name}`,
         `Workspace Root: ${project.rootPath}`,
+        casperGuideSnippet,
         ``,
         `Workspace File Tree:`,
         workspaceTree,
         ``,
         `User Original Objective (DO NOT alter intent):`,
-        promptRec.originalPrompt,
+        objectiveText,
         ``,
         `If a repository URL is mentioned and the workspace is empty, plan concrete implementation tasks directly (for example cloning/inspecting the reference repo cleanly in Task 1 if needed) without running interactive prompts or long browsing loops.`,
         `Break this into a practical, complete implementation plan of 2 to 6 concrete tasks so MELCHIOR (Codex CLI developer) and CASPER (OpenCode QA/tests/research) can finish the entire project cleanly.`,
@@ -360,7 +448,9 @@ export class AutoOrchestrator {
         `2. requiredFiles MUST be valid relative file paths (no leading slash, no "..") and NEVER overlap between MELCHIOR and CASPER.`,
         `3. Every task must list clear dependencies (task IDs) and concrete acceptanceCriteria.`,
         `4. Return ONLY valid JSON matching the schema.`
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       const planExtraOpts = {
         disableSlashCommands: true,
@@ -371,6 +461,8 @@ export class AutoOrchestrator {
       let planRes = await this.runSingleUnit(
         plannerAgent,
         'plan',
+        project.id,
+        promptId,
         project.rootPath,
         `Plan ${promptId}`,
         architectPrompt,
@@ -384,10 +476,26 @@ export class AutoOrchestrator {
         const oc = await this.deps.ensureOpenCode().catch(() => null);
         if (oc) {
           this.updateState({ plannerUsed: 'CASPER_PLAN', detail: 'agy fallback -> Planning with CASPER...' });
-          planRes = await this.runSingleUnit('CASPER', 'plan', project.rootPath, `Plan ${promptId}`, architectPrompt);
+          planRes = await this.runSingleUnit(
+            'CASPER',
+            'plan',
+            project.id,
+            promptId,
+            project.rootPath,
+            `Plan ${promptId}`,
+            architectPrompt
+          );
         } else if (codex) {
           this.updateState({ plannerUsed: 'MELCHIOR_PLAN', detail: 'agy fallback -> Planning with MELCHIOR...' });
-          planRes = await this.runSingleUnit('MELCHIOR', 'plan', project.rootPath, `Plan ${promptId}`, architectPrompt);
+          planRes = await this.runSingleUnit(
+            'MELCHIOR',
+            'plan',
+            project.id,
+            promptId,
+            project.rootPath,
+            `Plan ${promptId}`,
+            architectPrompt
+          );
         }
       }
 
@@ -402,13 +510,15 @@ export class AutoOrchestrator {
           `Your previous plan had validation issues:`,
           validated.errors.join('\n'),
           ``,
-          `Original prompt: ${promptRec.originalPrompt}`,
+          `Original prompt: ${objectiveText}`,
           `Do NOT edit files. Return ONLY corrected valid JSON matching the exact schema.`
         ].join('\n');
         const activeAgent = this.state.currentAgent ?? plannerAgent;
         const retry = await this.runSingleUnit(
           activeAgent,
           'plan',
+          project.id,
+          promptId,
           project.rootPath,
           `Repair Plan ${promptId}`,
           repairPrompt,
@@ -443,6 +553,15 @@ export class AutoOrchestrator {
           'utf-8'
         );
       }
+
+      writeSharedProjectState(project.hubPath, {
+        projectName: project.name,
+        rootPath: project.rootPath,
+        goal: objectiveText,
+        architectureNotes: validated.plan.architectureNotes,
+        completedTasks: [],
+        openBlockers: []
+      });
 
       fs.writeFileSync(
         path.join(project.hubPath, '01_ARCHITECTURE', `PLAN-${promptId}.md`),
@@ -480,13 +599,24 @@ export class AutoOrchestrator {
       }
 
       db.setPromptPlanReady(promptId, validated.plan.improvedPrompt);
+      db.createApproval(
+        project.id,
+        promptId,
+        plannerAgent,
+        'planApproval',
+        `Plan ready (${validated.plan.tasks.length} tasks): ${validated.plan.improvedPrompt.slice(0, 180)}`,
+        validated.plan.tasks.map((t) => `${t.id} [${t.assignedAgent}]: ${t.title}`).join(' | ')
+      );
       this.updateState({
         active: false,
         stage: 'AWAITING_PLAN_APPROVAL',
         currentAgent: null,
+        currentTaskId: null,
+        currentTaskTitle: null,
+        phaseActionLabel: 'Awaiting Operator Approval',
         completedTasks: 0,
         totalTasks: validated.plan.tasks.length,
-        detail: `Plan ready (${validated.plan.tasks.length} tasks). Click Approve & Auto-Finish to build & verify.`
+        detail: `Plan ready (${validated.plan.tasks.length} tasks). Accept, Reject, or Give Feedback.`
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Auto-planning failed';
@@ -496,6 +626,9 @@ export class AutoOrchestrator {
         active: false,
         stage: 'FAILED',
         currentAgent: null,
+        currentTaskId: null,
+        currentTaskTitle: null,
+        phaseActionLabel: 'Planning Failed',
         detail: `Planning error: ${msg}`,
         error: msg
       });
@@ -520,8 +653,15 @@ export class AutoOrchestrator {
     };
 
     try {
-      await this.deps.ensureMcpHub().catch(() => {});
-      await this.deps.ensureOpenCode().catch(() => null);
+      await this.deps.ensureMcpHub().catch((err) => {
+        db.logAudit('SYSTEM', 'MCP_HUB_WARN', err instanceof Error ? err.message : 'MCP hub unavailable');
+      });
+      if (!this.deps.getSettings().lowRamMode) {
+        await this.deps.ensureOpenCode().catch(() => null);
+      }
+
+      const completedHistory: Array<{ id: string; agent: string; title: string; files: string[]; summary: string }> = [];
+      const openBlockers: string[] = [];
 
       const initialTasks = loadScopedTasks();
       this.updateState({
@@ -529,7 +669,9 @@ export class AutoOrchestrator {
         stage: 'EXECUTING',
         promptId,
         currentTaskId: null,
+        currentTaskTitle: null,
         currentAgent: null,
+        phaseActionLabel: 'Dispatching Tasks',
         completedTasks: initialTasks.filter((t) => t.status === 'Completed').length,
         totalTasks: initialTasks.length,
         reviewCycle: 0,
@@ -592,11 +734,21 @@ export class AutoOrchestrator {
         this.updateState({
           stage: 'EXECUTING',
           currentTaskId: nextTask.id,
+          currentTaskTitle: nextTask.title,
           currentAgent: execAgent,
+          phaseActionLabel: `Building (${execAgent})`,
           completedTasks: doneCount,
           totalTasks: refreshed.length,
           reviewCycle: 0,
           detail: `[${doneCount + 1}/${refreshed.length}] ${execAgent} executing ${nextTask.id}: ${nextTask.title}`
+        });
+
+        const sharedStateText = writeSharedProjectState(project.hubPath, {
+          projectName: project.name,
+          rootPath: project.rootPath,
+          goal: promptRec.originalPrompt,
+          completedTasks: completedHistory,
+          openBlockers
         });
 
         const recentMsgs = readHubMessages(project.hubPath);
@@ -610,6 +762,7 @@ export class AutoOrchestrator {
           `Execute MAGI Task ${nextTask.id}: ${nextTask.title}`,
           `Project Root: ${project.rootPath}`,
           `Original Project Objective: ${promptRec.originalPrompt}`,
+          execAgent === 'CASPER' ? `\n${buildOpenCodeFieldGuide(project.rootPath, project.name)}` : '',
           ``,
           `Description:`,
           nextTask.description,
@@ -620,15 +773,22 @@ export class AutoOrchestrator {
           `Acceptance Criteria:`,
           ...nextTask.acceptanceCriteria.map((c) => `- ${c}`),
           ``,
+          `Shared Live Project State:`,
+          sharedStateText,
+          ``,
           `Relevant Prior Context:`,
           contextSlice,
           ``,
-          `Work strictly inside "${project.rootPath}". Run checks/tests if relevant and summarize what files were changed and verified.`
-        ].join('\n');
+          `Work strictly inside "${project.rootPath}". Read existing files first before editing. Run checks/tests and summarize exact files created/modified and commands verified.`
+        ]
+          .filter(Boolean)
+          .join('\n');
 
         let implRes = await this.runSingleUnit(
           execAgent,
           nextTask.mode === 'plan' ? 'plan' : 'build',
+          project.id,
+          nextTask.id,
           project.rootPath,
           `${nextTask.id}: ${nextTask.title}`,
           execPrompt
@@ -682,7 +842,9 @@ export class AutoOrchestrator {
               this.updateState({
                 stage: 'REVIEWING',
                 currentTaskId: nextTask.id,
+                currentTaskTitle: nextTask.title,
                 currentAgent: reviewer,
+                phaseActionLabel: `Peer Review (${reviewer})`,
                 reviewCycle: cycle,
                 detail: `${reviewer} reviewing ${nextTask.id} (cycle ${cycle}/${maxCycles})...`
               });
@@ -690,6 +852,7 @@ export class AutoOrchestrator {
               const reviewPrompt = [
                 `You are ${reviewer} conducting an independent QA & code review of task ${nextTask.id}: ${nextTask.title}.`,
                 `Workspace: ${project.rootPath}`,
+                reviewer === 'CASPER' ? buildOpenCodeFieldGuide(project.rootPath, project.name) : '',
                 `Required Files: ${nextTask.requiredFiles.join(', ') || '(inspect workspace)'}`,
                 `Acceptance Criteria:\n${nextTask.acceptanceCriteria.map((c) => `- ${c}`).join('\n')}`,
                 ``,
@@ -699,11 +862,15 @@ export class AutoOrchestrator {
                 `Verify the implementation directly against the files and run tests/typecheck if present. Do NOT edit files.`,
                 `Return JSON ONLY at the end:`,
                 `{"approved": true, "blockers": [], "summary": "..."}`
-              ].join('\n');
+              ]
+                .filter(Boolean)
+                .join('\n');
 
               const revRes = await this.runSingleUnit(
                 reviewer,
                 'plan',
+                project.id,
+                nextTask.id,
                 project.rootPath,
                 `Review ${nextTask.id}`,
                 reviewPrompt
@@ -711,7 +878,6 @@ export class AutoOrchestrator {
               if (this.abortRequested) return;
 
               if (!revRes.ok) {
-                // Non-fatal reviewer transport glitch should not falsely mark code broken; fall back if BALTHASAR available
                 db.logAudit(reviewer, 'REVIEW_WARN', `Reviewer check skipped/warned: ${revRes.error ?? 'error'}`);
                 break;
               }
@@ -734,11 +900,14 @@ export class AutoOrchestrator {
               }
 
               taskPassed = false;
+              openBlockers.splice(0, openBlockers.length, ...verdict.blockers);
               if (cycle < maxCycles) {
                 this.updateState({
                   stage: 'FIXING',
                   currentTaskId: nextTask.id,
+                  currentTaskTitle: nextTask.title,
                   currentAgent: execAgent,
+                  phaseActionLabel: `Fixing Blockers (${execAgent})`,
                   reviewCycle: cycle,
                   detail: `${execAgent} fixing review findings on ${nextTask.id} (cycle ${cycle})...`
                 });
@@ -746,13 +915,18 @@ export class AutoOrchestrator {
                   `Fix the following peer review findings from ${reviewer} on task ${nextTask.id}:`,
                   verdict.blockers.map((b) => `- ${b}`).join('\n'),
                   ``,
+                  execAgent === 'CASPER' ? buildOpenCodeFieldGuide(project.rootPath, project.name) : '',
                   `Acceptance Criteria:\n${nextTask.acceptanceCriteria.map((c) => `- ${c}`).join('\n')}`,
                   `Fix the code cleanly in "${project.rootPath}" and verify the fix.`
-                ].join('\n');
+                ]
+                  .filter(Boolean)
+                  .join('\n');
 
                 implRes = await this.runSingleUnit(
                   execAgent,
                   'build',
+                  project.id,
+                  nextTask.id,
                   project.rootPath,
                   `Fix ${nextTask.id}`,
                   fixPrompt
@@ -761,6 +935,24 @@ export class AutoOrchestrator {
               }
             }
           }
+        }
+
+        if (taskPassed) {
+          openBlockers.length = 0;
+          completedHistory.push({
+            id: nextTask.id,
+            agent: execAgent,
+            title: nextTask.title,
+            files: nextTask.requiredFiles,
+            summary: implRes.output.slice(0, 180)
+          });
+          writeSharedProjectState(project.hubPath, {
+            projectName: project.name,
+            rootPath: project.rootPath,
+            goal: promptRec.originalPrompt,
+            completedTasks: completedHistory,
+            openBlockers: []
+          });
         }
 
         updateHubTask(project.hubPath, nextTask.id, { status: taskPassed ? 'Completed' : 'Failed' });
@@ -773,8 +965,10 @@ export class AutoOrchestrator {
       const allCompleted = finalTasks.length > 0 && finalTasks.every((t) => t.status === 'Completed');
       this.updateState({
         stage: 'FINALIZING',
-        currentTaskId: null,
+        currentTaskId: promptId,
+        currentTaskTitle: 'Final architectural verification',
         currentAgent: this.deps.getBalthasar().isAvailable() ? 'BALTHASAR' : null,
+        phaseActionLabel: 'Final Verification',
         completedTasks: finalTasks.filter((t) => t.status === 'Completed').length,
         totalTasks: finalTasks.length,
         detail: 'BALTHASAR verifying final project build and assembling completion report...'
@@ -804,10 +998,22 @@ export class AutoOrchestrator {
           ``,
           `Inspect the finished project, verify any build/test files present without modifying working files unless a quick verification test is needed, and write a clear, concise Final Verification Summary stating what was built and exact commands to run or test it.`
         ].join('\n');
-        const bRes = await this.runSingleUnit('BALTHASAR', 'plan', project.rootPath, `Finalize ${promptId}`, finalSignOffPrompt);
+        const bRes = await this.runSingleUnit(
+          'BALTHASAR',
+          'plan',
+          project.id,
+          promptId,
+          project.rootPath,
+          `Finalize ${promptId}`,
+          finalSignOffPrompt
+        );
         if (bRes.ok && bRes.output) {
           balthasarSignOff = `\n\n## BALTHASAR Final Architectural Verification\n${bRes.output}`;
         }
+      }
+
+      if (this.deps.getSettings().lowRamMode) {
+        this.deps.unloadIdleOpenCode?.();
       }
 
       const fullReport = `${finalSummaryLines.join('\n')}${balthasarSignOff}\n`;
@@ -833,7 +1039,9 @@ export class AutoOrchestrator {
         active: false,
         stage: allCompleted ? 'COMPLETED' : 'FAILED',
         currentTaskId: null,
+        currentTaskTitle: null,
         currentAgent: null,
+        phaseActionLabel: allCompleted ? 'Completed' : 'Finished with Errors',
         completedTasks: finalTasks.filter((t) => t.status === 'Completed').length,
         totalTasks: finalTasks.length,
         detail: allCompleted

@@ -32,10 +32,12 @@ DecisionEngine (requires verification evidence — blocks self-certification)
 User Approval Gate (Approve / Decline) + Git Integration & Rollback
 ```
 
-### 3. Real Telemetry & Visual Signals (Zero Fake Activity)
-* **Whole-Box Amber Blink:** Only triggers when real activity is observed (live `OpenCode` turn in flight or real file writes inside the unit's workspace directory within 12 seconds).
+### 3. Real Telemetry, Low-RAM Mode & Visual Signals (Zero Fake Activity)
+* **Accurate Task Ownership & Blink:** Unit cards only blink and display a task ID when that specific unit is actively executing that task in the pipeline (`BALTHASAR`, `CASPER`, or `MELCHIOR`), with color-coded owner badges on the queue.
 * **Flashing Red (`QUOTA_WARNING`):** Triggers on OpenCode Console quota ≥ 80% (with 75% hysteresis) or active `429` retry pressure.
 * **Solid Crimson (`DEPLETED`):** Locks routing when quota is exhausted or HTTP `402` occurs; shows `N/A` honestly for unmetered/free models.
+* **Requests, Feedback & Executed Commands Ledger:** Inspect every real command, file edit, and tool event across agents in **`COMMANDS`** / **`Requests & Commands`**, and steer agents inline with **`✓ Accept`**, **`✕ Reject`**, or **`✎ Say Something Else`**.
+* **Low-RAM Optimization:** Caps Electron renderer heap & disk caches, throttles snapshots, automatically unloads idle `opencode serve` processes between stages when **Low-RAM Mode** is enabled, and exposes a one-click **`Free RAM`** header action.
 * **Win32 Helper (`magi-win32-helper.exe`):** Zero-dependency Rust binary providing live **CPU, RAM, per-GPU adapter utilization & VRAM** (PDH + DXGI) and **Windows Job Object `STOP ALL`** (`TerminateJobObject`).
 
 ---
@@ -77,12 +79,12 @@ pnpm run build
 ### 4. Using MAGI Day-to-Day (Autonomous Pipeline)
 1. **Boot & Attach Project:** Watch (or skip via `Space`/`Esc`/click) the NERV boot sequence, then click **`+ Attach Project`** (or keep the default workspace). MAGI automatically initializes `hub\` folders and file watchers.
 2. **Submit an Objective:** Type your natural-language prompt in the bottom **`question:`** bar and press **`Enter`** (`Shift+Enter` for a new line). Your original prompt is stored verbatim in SQLite and **BALTHASAR-2** automatically inspects the project and builds a validated task plan.
-3. **Approve & Auto-Finish (Zero Copy-Paste):**
-   * Review the generated **Improved Prompt** & **Task Queue**, then click **`✓ Approve & Auto-Finish`** (or enable **Full Auto-Pilot** in Settings to skip this click).
-   * MAGI automatically starts OpenCode & the `127.0.0.1` MCP Hub, dispatches **MELCHIOR-1** (Codex) & **CASPER-3** (OpenCode), runs independent peer-review & auto-fix cycles, and presents the **Final Completion Report**.
-4. **Inspect, Control & Recover:**
-   * Switch between clean **`TRIANGLE`** cards (default) and **`ANIME`** tri-polygons via the top-right badge or Settings; switch the bottom-right tabs between **SYS**, **REPORTS**, and **TOOLS/LOG**.
-   * Save online snapshots with **`Backup DB`** (`VACUUM INTO`) or hit **`STOP ALL`** anytime to halt the pipeline and terminate child process trees cleanly.
+3. **Approve, Steer & Auto-Finish (Zero Copy-Paste):**
+   * Review the generated **Improved Prompt**, **Task Queue**, and **Requests** (`✓ Accept` / `✕ Reject` / `✎ Say Something Else` to adjust requirements or task plans mid-run).
+   * MAGI injects a shared `06_CONTEXT/PROJECT-STATE.md` summary and `OPENCODE-GUIDE.md` Field Guide so **CASPER-3** never restarts from scratch or loses context, dispatches **MELCHIOR-1** (Codex) & **CASPER-3** (OpenCode), runs independent peer-review & auto-fix cycles, and presents the **Final Completion Report**.
+4. **Inspect, Free RAM & Recover:**
+   * Switch top tabs between **`Command`**, **`Requests & Commands`**, and **`Settings & Guide`**; switch the right inspector between **`COMMANDS`**, **`SYS`**, **`REPORTS`**, and **`TOOLS`**; toggle **`TRIANGLE`** vs **`ANIME`** layout anytime.
+   * Click **`Free RAM`** to unload idle agent servers immediately, save online snapshots with **`Backup DB`** (`VACUUM INTO`), or hit **`Stop All`** anytime to halt the pipeline and terminate child process trees cleanly.
 
 ---
 
@@ -105,7 +107,7 @@ pnpm run build
 
 ## Running All Tests
 ```powershell
-# Desktop App (11 tests)
+# Desktop App (14 tests)
 cd D:\rohit1\MAGI\app
 .\node_modules\.bin\tsc.cmd --noEmit
 .\node_modules\.bin\tsc.cmd -p tsconfig.electron.json
@@ -124,6 +126,6 @@ cargo test --target x86_64-pc-windows-gnu -- --test-threads=1
 ```
 
 ## Releases & Contributors
-* Latest tagged milestone: **`v0.2.1`** (`https://github.com/Rohit4738/magi-01-cass8/releases`)
-* To publish a release from source: tag (`git tag -a v0.2.1 -m "MAGI v0.2.1"`), push tag (`git push origin v0.2.1`), and publish via GitHub Releases.
+* Latest tagged milestone: **`v0.3.0`** (`https://github.com/Rohit4738/magi-01-cass8/releases`)
+* To publish a release from source: tag (`git tag -a v0.3.0 -m "MAGI v0.3.0"`), push tag (`git push origin v0.3.0`), and publish via GitHub Releases.
 * Contributors: [CONTRIBUTORS.md](CONTRIBUTORS.md)

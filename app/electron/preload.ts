@@ -9,9 +9,15 @@ export interface MagiApi {
   submitPrompt: (originalPrompt: string) => Promise<MagiSnapshot>;
   planPrompt: (promptId: string) => Promise<MagiSnapshot>;
   approveAndRunPlan: (promptId: string) => Promise<MagiSnapshot>;
+  submitFeedback: (promptId: string, feedback: string, taskId?: string | null) => Promise<MagiSnapshot>;
+  freeIdleRam: () => Promise<MagiSnapshot>;
   getBalthasarPacket: (promptId: string) => Promise<string>;
   applyBalthasarPlan: (promptId: string, rawJson: string) => Promise<{ ok: boolean; errors: string[]; snapshot?: MagiSnapshot }>;
-  resolveApproval: (approvalId: string, decision: 'APPROVED' | 'DECLINED') => Promise<MagiSnapshot>;
+  resolveApproval: (
+    approvalId: string,
+    decision: 'APPROVED' | 'DECLINED' | 'FEEDBACK',
+    feedback?: string
+  ) => Promise<MagiSnapshot>;
   requestTaskWorktree: (taskId: string, agent: 'melchior' | 'casper') => Promise<MagiSnapshot>;
   backupDatabase: () => Promise<{ path: string; snapshot: MagiSnapshot }>;
   clearProjectMemory: () => Promise<MagiSnapshot>;
@@ -59,9 +65,13 @@ const api: MagiApi = {
   submitPrompt: (originalPrompt) => ipcRenderer.invoke('magi:submit-prompt', originalPrompt),
   planPrompt: (promptId) => ipcRenderer.invoke('magi:plan-prompt', promptId),
   approveAndRunPlan: (promptId) => ipcRenderer.invoke('magi:approve-and-run', promptId),
+  submitFeedback: (promptId, feedback, taskId) =>
+    ipcRenderer.invoke('magi:submit-feedback', { promptId, feedback, taskId }),
+  freeIdleRam: () => ipcRenderer.invoke('magi:free-idle-ram'),
   getBalthasarPacket: (promptId) => ipcRenderer.invoke('magi:get-balthasar-packet', promptId),
   applyBalthasarPlan: (promptId, rawJson) => ipcRenderer.invoke('magi:apply-balthasar-plan', { promptId, rawJson }),
-  resolveApproval: (approvalId, decision) => ipcRenderer.invoke('magi:resolve-approval', { approvalId, decision }),
+  resolveApproval: (approvalId, decision, feedback) =>
+    ipcRenderer.invoke('magi:resolve-approval', { approvalId, decision, feedback }),
   requestTaskWorktree: (taskId, agent) => ipcRenderer.invoke('magi:request-worktree', { taskId, agent }),
   backupDatabase: () => ipcRenderer.invoke('magi:backup-db'),
   clearProjectMemory: () => ipcRenderer.invoke('magi:clear-memory'),

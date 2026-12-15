@@ -11,13 +11,15 @@ import { buildTaskContextSlice } from '../contextSlicer';
 import { MagiDatabase } from '../database';
 import { parseWorktreePorcelain } from '../gitManager';
 import {
+  buildOpenCodeFieldGuide,
   ensureHubInitialized,
   readHubMessages,
   readHubReportContent,
   readHubReports,
   readHubTasks,
   recordAgentExchange,
-  updateHubTask
+  updateHubTask,
+  writeSharedProjectState
 } from '../hubSync';
 import { buildBalthasarHandoffPacket, validateBalthasarPlan } from '../plannerBridge';
 import { redactSecrets } from '../redact';
@@ -412,4 +414,99 @@ test('normalizeAndValidatePlan and parseReviewVerdict enforce scoped tasks and b
   const vFail = parseReviewVerdict('{"approved":false,"blockers":["Missing null check"],"summary":"Found issue"}');
   assert.equal(vFail.approved, false);
   assert.equal(vFail.blockers[0], 'Missing null check');
+});
+
+test('MagiDatabase records command logs, user feedback approvals, and lowRamMode setting', () => {
+  const tmpHub = fs.mkdtempSync(path.join(os.tmpdir(), 'magi-v030-db-'));
+  try {
+    const db = new MagiDatabase(tmpHub);
+    assert.equal(db.getSettings().lowRamMode, true);
+    const saved = db.saveSettings({ lowRamMode: false });
+    assert.equal(saved.lowRamMode, false);
+    assert.equal(db.getSettings().lowRamMode, false);
+
+    const project = db.createProject('V030 Test', 'D:\\Temp\\V030Test');
+    db.recordCommandLog({
+      projectId: project.id,
+      taskId: 'T1',
+      agent: 'MELCHIOR',
+      tool: 'shell',
+      command: 'npm test --token=sk-proj-secret1234567890abcdef',
+      status: 'DONE',
+      detail: 'Passed with sk-proj-secret1234567890abcdef redacted'
+    });
+    const logs = db.listCommandLog(project.id);
+    assert.equal(logs.length, 1);
+    assert.equal(logs[0]?.agent, 'MELCHIOR');
+    assert.equal(logs[0]?.status, 'DONE');
+    assert.doesNotMatch(logs[0]?.command ?? '', /secret1234567890abcdef/);
+    assert.doesNotMatch(logs[0]?.detail ?? '', /secret1234567890abcdef/);
+
+    const apr = db.createApproval(
+      project.id,
+      'T1',
+      'CASPER',
+      'openCodePermission',
+      'Run build tests',
+      'npm run test:unit'
+    );
+    assert.equal(apr.status, 'PENDING');
+    assert.equal(apr.commandPreview, 'npm run test:unit');
+
+    const ok = db.resolveApproval(apr.id, 'FEEDBACK', 'Use dark slate theme instead of bright amber');
+    assert.equal(ok, true);
+    const allApr = db.listApprovals(project.id);
+    assert.equal(allApr[0]?.status, 'FEEDBACK');
+    assert.match(allApr[0]?.userFeedback ?? '', /dark slate theme/);
+
+    db.close();
+  } finally {
+    fs.rmSync(tmpHub, { recursive: true, force: true });
+  }
+});
+
+test('hubSync writes OpenCode Field Guide and shared PROJECT-STATE.md context', () => {
+  const tmpProj = fs.mkdtempSync(path.join(os.tmpdir(), 'magi-v030-hub-'));
+  const hubRoot = path.join(tmpProj, 'hub');
+  try {
+    ensureHubInitialized(hubRoot, 'TEST_PROJ', tmpProj);
+    const guidePath = path.join(hubRoot, '06_CONTEXT', 'OPENCODE-GUIDE.md');
+    assert.equal(fs.existsSync(guidePath), true);
+    const guide = fs.readFileSync(guidePath, 'utf-8');
+    assert.match(guide, /NEVER RESTART FROM SCRATCH/);
+    assert.match(guide, /PROJECT-STATE\.md/);
+    assert.equal(buildOpenCodeFieldGuide(tmpProj, 'TEST_PROJ'), guide);
+
+    const rendered = writeSharedProjectState(hubRoot, {
+      projectName: 'TEST_PROJ',
+      rootPath: tmpProj,
+      goal: 'Build desktop utility cleanly',
+      architectureNotes: 'Electron + React + SQLite WAL',
+      completedTasks: [
+        {
+          id: 'P1-T1',
+          agent: 'MELCHIOR',
+          title: 'Create main window',
+          files: ['src/main.ts', 'src/preload.ts'],
+          summary: 'Main window and preload bridge ready'
+        }
+      ],
+      openBlockers: ['Missing dark theme CSS variables']
+    });
+    const statePath = path.join(hubRoot, '06_CONTEXT', 'PROJECT-STATE.md');
+    assert.equal(fs.existsSync(statePath), true);
+    assert.match(rendered, /P1-T1 \[MELCHIOR\]/);
+    assert.match(rendered, /Missing dark theme CSS variables/);
+  } finally {
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+  }
+});
+
+test('parseAgyUsageOutput prioritizes percentage rows even when notice mentions login', () => {
+  const mixed = parseAgyUsageOutput(
+    'Note: run agy login to switch account if needed\nGemini Models\tWeekly Limit Remaining\t55%\t2026-12-16T15:30:20Z\nGemini Models\tFive Hour Limit Remaining\t50%\t2026-12-15T16:47:22Z'
+  );
+  assert.equal(mixed.state, 'NORMAL');
+  assert.match(mixed.detail, /55%/);
+  assert.match(mixed.detail, /50%/);
 });

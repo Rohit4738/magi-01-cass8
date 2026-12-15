@@ -123,6 +123,20 @@ export function SettingsAndGuide({
             </div>
 
             <div className="row-item">
+              <label className="setting-check">
+                <input
+                  type="checkbox"
+                  checked={form.lowRamMode}
+                  onChange={(e) => setForm({ ...form, lowRamMode: e.target.checked })}
+                />
+                <span>Low-RAM Mode (Auto-Unload Idle OpenCode &amp; Keep 1 Active AI)</span>
+              </label>
+              <div className="mono-sm">
+                Saves ~1 GB RAM by stopping idle OpenCode serve whenever MELCHIOR or BALTHASAR is active.
+              </div>
+            </div>
+
+            <div className="row-item">
               <div className="row-head">
                 <label htmlFor="planner-pref">ARCHITECT PLANNER BRAIN</label>
               </div>
