@@ -49,7 +49,7 @@ User Approval Gate (Approve / Decline) + Git Integration & Rollback
 * **Agent Runtimes (install what you plan to connect):**
   * **OpenCode:** Desktop app / `opencode-cli.exe` (auto-detected under `%LOCALAPPDATA%\Programs\ai.opencode.desktop\resources\opencode-cli.exe` or `%APPDATA%\ai.opencode.desktop\cli\`)
   * **Codex:** Windows Store `OpenAI.Codex` bundle or `codex` on `PATH` (auto-detected via `where.exe` / `Get-AppxPackage`)
-  * **Antigravity:** Desktop app (`Handoff Mode` works out of the box with no API key required)
+  * **Antigravity:** Official `agy` CLI (`winget install Google.AntigravityCLI` or portable `D:\rohit1\tools\agy\agy.exe`) for headless BALTHASAR control + live quota, plus `Antigravity.exe` Desktop app (with automatic CASPER/MELCHIOR architect fallback if `agy` is not installed).
 
 ### 1. Clone & Install
 ```powershell
@@ -74,16 +74,15 @@ pnpm run build
 .\node_modules\.bin\electron.cmd .
 ```
 
-### 4. Using MAGI Day-to-Day
-1. **Boot & Attach Project:** Watch (or skip via `Space`/`Esc`/click) the NERV boot sequence, then click **`+ Attach Project`** (or keep the default bootstrapped workspace).
-2. **Submit an Objective:** Type your natural-language prompt in the bottom **`question:`** bar and press **`Enter`** (`Shift+Enter` for a new line). Your original prompt is stored verbatim in SQLite.
-3. **Plan or Execute:**
-   * Click **`Plan Handoff`** → **`Copy Packet`** or **`Open Antigravity`** to plan with Antigravity (`BALTHASAR`), then paste back BALTHASAR's JSON plan to validate dependencies & non-overlapping `requiredFiles` and publish tasks to `hub\02_TASKS\items\`.
-   * Click **`Run CASPER`** (auto-starts `opencode serve` if stopped), **`Run MELCHIOR`** (`codex.exe exec --json`), or **`Start MCP Hub`** (`127.0.0.1` single-writer MCP server) to run live prompts or approved hub tasks and inspect saved reports inline.
-4. **Inspect, Approve & Recover:**
-   * Click any task in **HUB TASK QUEUE** to inspect acceptance criteria, generate a token-budgeted **`Context Slice`**, reassign agents/status, or queue an isolated Git worktree.
-   * Resolve queued items in **PENDING APPROVAL GATE** (`Approve` / `Decline`), read agent reports inline with **`Read`**, run **`Verify System`**, save online snapshots with **`Backup DB`** (`VACUUM INTO`), or hit **`STOP ALL`** at any time.
-   * Open **`Settings & Guide`** in the top bar for live settings and the built-in operator guide.
+### 4. Using MAGI Day-to-Day (Autonomous Pipeline)
+1. **Boot & Attach Project:** Watch (or skip via `Space`/`Esc`/click) the NERV boot sequence, then click **`+ Attach Project`** (or keep the default workspace). MAGI automatically initializes `hub\` folders and file watchers.
+2. **Submit an Objective:** Type your natural-language prompt in the bottom **`question:`** bar and press **`Enter`** (`Shift+Enter` for a new line). Your original prompt is stored verbatim in SQLite and **BALTHASAR-2** automatically inspects the project and builds a validated task plan.
+3. **Approve & Auto-Finish (Zero Copy-Paste):**
+   * Review the generated **Improved Prompt** & **Task Queue**, then click **`✓ Approve & Auto-Finish`** (or enable **Full Auto-Pilot** in Settings to skip this click).
+   * MAGI automatically starts OpenCode & the `127.0.0.1` MCP Hub, dispatches **MELCHIOR-1** (Codex) & **CASPER-3** (OpenCode), runs independent peer-review & auto-fix cycles, and presents the **Final Completion Report**.
+4. **Inspect, Control & Recover:**
+   * Switch between clean **`TRIANGLE`** cards (default) and **`ANIME`** tri-polygons via the top-right badge or Settings; switch the bottom-right tabs between **SYS**, **REPORTS**, and **TOOLS/LOG**.
+   * Save online snapshots with **`Backup DB`** (`VACUUM INTO`) or hit **`STOP ALL`** anytime to halt the pipeline and terminate child process trees cleanly.
 
 ---
 
@@ -106,7 +105,7 @@ pnpm run build
 
 ## Running All Tests
 ```powershell
-# Desktop App (9 tests)
+# Desktop App (11 tests)
 cd D:\rohit1\MAGI\app
 .\node_modules\.bin\tsc.cmd --noEmit
 .\node_modules\.bin\tsc.cmd -p tsconfig.electron.json
@@ -125,6 +124,6 @@ cargo test --target x86_64-pc-windows-gnu -- --test-threads=1
 ```
 
 ## Releases & Contributors
-* Latest tagged milestone: **`v0.1.1`** (`https://github.com/Rohit4738/magi-01-cass8/releases`)
-* To publish a release from source: tag (`git tag -a v0.1.1 -m "MAGI v0.1.1"`), push tag (`git push origin v0.1.1`), and publish via GitHub Releases.
+* Latest tagged milestone: **`v0.2.0`** (`https://github.com/Rohit4738/magi-01-cass8/releases`)
+* To publish a release from source: tag (`git tag -a v0.2.0 -m "MAGI v0.2.0"`), push tag (`git push origin v0.2.0`), and publish via GitHub Releases.
 * Contributors: [CONTRIBUTORS.md](CONTRIBUTORS.md)

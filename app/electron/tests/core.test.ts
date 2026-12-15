@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { extractJsonObject, parseAgyUsageOutput } from '../adapters/balthasarRunner';
 import { evaluateOpenCodeQuota } from '../adapters/quotaStateMachine';
 import { classifyChangedAgent } from '../activityTracker';
+import { normalizeAndValidatePlan, parseReviewVerdict } from '../autoOrchestrator';
 import { buildTaskContextSlice } from '../contextSlicer';
 import { MagiDatabase } from '../database';
 import { parseWorktreePorcelain } from '../gitManager';
@@ -350,4 +352,59 @@ test('ensureHubInitialized and recordAgentExchange create clean hub structure an
   } finally {
     fs.rmSync(tmpProj, { recursive: true, force: true });
   }
+});
+
+test('parseAgyUsageOutput and extractJsonObject parse real agy CLI output cleanly', () => {
+  const normal = parseAgyUsageOutput(
+    'Gemini Models\tWeekly Limit Remaining\t64%\t2026-12-16T15:30:20Z\nGemini Models\tFive Hour Limit Remaining\t89%\t2026-12-15T16:47:22Z'
+  );
+  assert.equal(normal.state, 'NORMAL');
+  assert.match(normal.detail, /64%/);
+
+  const warn = parseAgyUsageOutput('Gemini Models\tFive Hour Limit Remaining\t15%\t2026-12-15T16:47:22Z');
+  assert.equal(warn.state, 'QUOTA_WARNING');
+
+  const dep = parseAgyUsageOutput('Gemini Models\tFive Hour Limit Remaining\t0%\t2026-12-15T16:47:22Z');
+  assert.equal(dep.state, 'DEPLETED');
+
+  const parsed = extractJsonObject('Here is plan:\n```json\n{"improvedPrompt":"Build PC app","tasks":[]}\n```') as {
+    improvedPrompt?: string;
+  };
+  assert.equal(parsed?.improvedPrompt, 'Build PC app');
+});
+
+test('normalizeAndValidatePlan and parseReviewVerdict enforce scoped tasks and blockers', () => {
+  const raw = JSON.stringify({
+    improvedPrompt: 'Build BitChord PC desktop port cleanly',
+    tasks: [
+      {
+        id: 'T1',
+        title: 'Create desktop shell',
+        description: 'Implement main desktop window',
+        assignedAgent: 'MELCHIOR',
+        dependencies: [],
+        requiredFiles: ['src/main.ts'],
+        acceptanceCriteria: ['App starts']
+      },
+      {
+        id: 'T2',
+        title: 'Write desktop tests',
+        description: 'Test window behavior',
+        assignedAgent: 'CASPER',
+        dependencies: ['T1'],
+        requiredFiles: ['tests/main.test.ts'],
+        acceptanceCriteria: ['Tests pass']
+      }
+    ]
+  });
+  const res = normalizeAndValidatePlan(raw, 'P9X');
+  assert.equal(res.valid, true);
+  assert.equal(res.plan?.tasks[0]?.id, 'P9X-T1');
+  assert.deepEqual(res.plan?.tasks[1]?.dependencies, ['P9X-T1']);
+
+  const vPass = parseReviewVerdict('{"approved":true,"blockers":[],"summary":"All checks passed"}');
+  assert.equal(vPass.approved, true);
+  const vFail = parseReviewVerdict('{"approved":false,"blockers":["Missing null check"],"summary":"Found issue"}');
+  assert.equal(vFail.approved, false);
+  assert.equal(vFail.blockers[0], 'Missing null check');
 });

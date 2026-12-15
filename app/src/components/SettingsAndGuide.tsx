@@ -94,18 +94,89 @@ export function SettingsAndGuide({
 
             <div className="row-item">
               <div className="row-head">
+                <label htmlFor="layout-mode">COMMAND CENTER LAYOUT</label>
+              </div>
+              <select
+                id="layout-mode"
+                value={form.layoutMode}
+                onChange={(e) =>
+                  setForm({ ...form, layoutMode: e.target.value === 'anime' ? 'anime' : 'triangle' })
+                }
+              >
+                <option value="triangle">Clean Triangle Cards — Unclipped cards + connector triangle (Recommended)</option>
+                <option value="anime">Anime Tri-Polygons — Beveled Evangelion geometry</option>
+              </select>
+            </div>
+
+            <div className="row-item">
+              <label className="setting-check">
+                <input
+                  type="checkbox"
+                  checked={form.autoApprovePlans}
+                  onChange={(e) => setForm({ ...form, autoApprovePlans: e.target.checked })}
+                />
+                <span>Full Auto-Pilot (Skip 1-Click Plan Approval &amp; Run Immediately)</span>
+              </label>
+              <div className="mono-sm">
+                Default unchecked: MAGI auto-plans on submit, then pauses once for you to click Approve &amp; Auto-Finish.
+              </div>
+            </div>
+
+            <div className="row-item">
+              <div className="row-head">
+                <label htmlFor="planner-pref">ARCHITECT PLANNER BRAIN</label>
+              </div>
+              <select
+                id="planner-pref"
+                value={form.plannerPreference}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    plannerPreference:
+                      e.target.value === 'agy' || e.target.value === 'casper' || e.target.value === 'melchior'
+                        ? e.target.value
+                        : 'auto'
+                  })
+                }
+              >
+                <option value="auto">Auto (BALTHASAR agy CLI → CASPER / MELCHIOR fallback)</option>
+                <option value="agy">BALTHASAR Only (Google Antigravity agy CLI)</option>
+                <option value="casper">CASPER Plan Mode (OpenCode CLI)</option>
+                <option value="melchior">MELCHIOR Architect (Codex CLI)</option>
+              </select>
+            </div>
+
+            <div className="row-item">
+              <div className="row-head">
                 <label htmlFor="agy-mode">BALTHASAR (ANTIGRAVITY) INTEGRATION MODE</label>
               </div>
               <select
                 id="agy-mode"
                 value={form.antigravityMode}
                 onChange={(e) =>
-                  setForm({ ...form, antigravityMode: e.target.value === 'sdk' ? 'sdk' : 'handoff' })
+                  setForm({
+                    ...form,
+                    antigravityMode:
+                      e.target.value === 'sdk' ? 'sdk' : e.target.value === 'handoff' ? 'handoff' : 'agy_cli'
+                  })
                 }
               >
-                <option value="handoff">Handoff Mode — Zero API key required (Recommended)</option>
+                <option value="agy_cli">Antigravity CLI (agy.exe) — Direct autonomous control (Recommended)</option>
+                <option value="handoff">Desktop App Handoff Mode — Manual packet fallback</option>
                 <option value="sdk">Python SDK Bridge — Requires google-antigravity + GEMINI_API_KEY</option>
               </select>
+            </div>
+
+            <div className="row-item">
+              <div className="row-head">
+                <label htmlFor="agy-cli">ANTIGRAVITY CLI (agy.exe) OVERRIDE (OPTIONAL)</label>
+              </div>
+              <input
+                id="agy-cli"
+                placeholder="Auto-detect (PATH, D:\\rohit1\\tools\\agy\\agy.exe, or WinGet)"
+                value={form.agyCliOverride}
+                onChange={(e) => setForm({ ...form, agyCliOverride: e.target.value })}
+              />
             </div>
 
             <div className="row-item">
@@ -195,23 +266,18 @@ export function SettingsAndGuide({
           </div>
 
           <div className="row-item">
-            <div className="guide-title">3. Normal Workflow (Step-by-Step)</div>
+            <div className="guide-title">3. Autonomous Workflow (Zero Copy-Paste)</div>
             <div className="guide-text">
-              1) Click <strong>+ Attach Project</strong> (or use the bootstrapped MAGI repo). Optional: open the same
-              root folder in Antigravity, OpenCode, and Codex once so their auth/context is warm.
-              <br />
-              2) Enter your natural-language objective in Central Command and press <strong>Ctrl+Enter</strong>. Your
-              original prompt is preserved verbatim in SQLite.
-              <br />
-              3) Click <strong>Plan Handoff</strong> to copy the BALTHASAR packet (or click <strong>Run CASPER</strong>{' '}
-              after <strong>Start OpenCode</strong>). Paste BALTHASAR&apos;s JSON plan to validate dependencies &amp;
-              non-overlapping files and publish tasks to the hub.
-              <br />
-              4) Click any task in <strong>HUB TASK QUEUE</strong> to inspect acceptance criteria, grab a token-budgeted{' '}
-              <strong>Context Slice</strong>, reassign agent/status, or queue an isolated Git worktree.
-              <br />
-              5) Watch <strong>MAGI Message Bus</strong> and <strong>HUB REPORTS</strong> (click <strong>Read</strong>{' '}
-              to inspect reports inline).
+              1) Click <strong>+ Attach Project</strong> (e.g. a new folder or existing repo). MAGI initializes its
+              coordination hub automatically.<br />
+              2) Enter your natural-language prompt in the bottom <strong>question:</strong> dock and press{' '}
+              <strong>Enter</strong>. <strong>BALTHASAR-2</strong> (<code>agy</code> CLI or fallback planner)
+              automatically analyzes the workspace, improves your prompt without altering intent, and publishes a
+              validated task DAG.<br />
+              3) Click <strong>Approve &amp; Auto-Finish</strong> once. MAGI automatically dispatches{' '}
+              <strong>MELCHIOR-1</strong> (Codex) and <strong>CASPER-3</strong> (OpenCode), runs independent peer-review
+              and fix loops, and opens your <strong>Final Completion Report</strong> when done.<br />
+              4) Use <strong>STOP ALL</strong> anytime to halt execution and terminate child processes safely.
             </div>
           </div>
 

@@ -26,7 +26,7 @@ export interface PromptRecord {
   projectId: string;
   originalPrompt: string;
   improvedPrompt: string | null;
-  status: 'DRAFT' | 'AWAITING_PLAN' | 'APPROVED' | 'RUNNING' | 'COMPLETED';
+  status: 'DRAFT' | 'AWAITING_PLAN' | 'PLANNING' | 'PLANNED' | 'APPROVED' | 'RUNNING' | 'COMPLETED' | 'FAILED';
   createdAt: string;
 }
 
@@ -130,13 +130,45 @@ export interface AuditEntry {
   detail: string;
 }
 
+export type PipelineStage =
+  | 'IDLE'
+  | 'PLANNING'
+  | 'AWAITING_PLAN_APPROVAL'
+  | 'EXECUTING'
+  | 'REVIEWING'
+  | 'FIXING'
+  | 'FINALIZING'
+  | 'COMPLETED'
+  | 'PAUSED_APPROVAL'
+  | 'FAILED'
+  | 'STOPPED';
+
+export interface PipelineState {
+  active: boolean;
+  stage: PipelineStage;
+  promptId: string | null;
+  plannerUsed: 'BALTHASAR_AGY' | 'CASPER_PLAN' | 'MELCHIOR_PLAN' | null;
+  currentTaskId: string | null;
+  currentAgent: AgentId | null;
+  completedTasks: number;
+  totalTasks: number;
+  reviewCycle: number;
+  detail: string;
+  finalReportPath: string | null;
+  error: string | null;
+}
+
 export interface MagiSettings {
   bootSplashEnabled: boolean;
   telemetryIntervalMs: number;
   openCodeDefaultMode: 'plan' | 'build';
   openCodeCliOverride: string;
   codexCliOverride: string;
-  antigravityMode: 'handoff' | 'sdk';
+  agyCliOverride: string;
+  antigravityMode: 'agy_cli' | 'handoff' | 'sdk';
+  layoutMode: 'triangle' | 'anime';
+  plannerPreference: 'auto' | 'agy' | 'casper' | 'melchior';
+  autoApprovePlans: boolean;
 }
 
 export interface MagiSnapshot {
@@ -157,6 +189,7 @@ export interface MagiSnapshot {
   git: GitStatusSummary;
   openCodeRunning: boolean;
   mcpHub: { running: boolean; url: string | null; port: number | null };
+  pipeline: PipelineState;
   dbHealth: string;
   lastRefreshedAt: string;
 }

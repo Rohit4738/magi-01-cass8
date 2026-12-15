@@ -10,7 +10,11 @@ const DEFAULT_SETTINGS: MagiSettings = {
   openCodeDefaultMode: 'plan',
   openCodeCliOverride: '',
   codexCliOverride: '',
-  antigravityMode: 'handoff'
+  agyCliOverride: '',
+  antigravityMode: 'agy_cli',
+  layoutMode: 'triangle',
+  plannerPreference: 'auto',
+  autoApprovePlans: false
 };
 
 export class MagiDatabase {
@@ -105,9 +109,21 @@ export class MagiDatabase {
   createProject(name: string, rootPath: string): ProjectRecord {
     const normalizedRoot = path.resolve(rootPath);
     const hubPath = path.join(normalizedRoot, 'hub');
-    const id = `proj-${Date.now().toString(36)}`;
     const now = new Date().toISOString();
 
+    const existing = this.db
+      .prepare(
+        `SELECT id, name, root_path as rootPath, hub_path as hubPath, created_at as createdAt, last_opened_at as lastOpenedAt
+         FROM projects WHERE LOWER(root_path) = LOWER(?)`
+      )
+      .get(normalizedRoot) as ProjectRecord | undefined;
+    if (existing) {
+      this.touchProject(existing.id);
+      this.logAudit('USER', 'PROJECT_ATTACHED', `Re-selected ${existing.name} (${normalizedRoot})`);
+      return { ...existing, lastOpenedAt: now };
+    }
+
+    const id = `proj-${Date.now().toString(36)}`;
     this.db
       .prepare(
         `INSERT INTO projects (id, name, root_path, hub_path, created_at, last_opened_at)
@@ -151,6 +167,17 @@ export class MagiDatabase {
       status: 'AWAITING_PLAN',
       createdAt: now
     };
+  }
+
+  setPromptPlanReady(promptId: string, improvedPrompt: string): void {
+    this.db
+      .prepare("UPDATE prompts SET improved_prompt = ?, status = 'PLANNED' WHERE id = ?")
+      .run(improvedPrompt, promptId);
+    this.logAudit('BALTHASAR', 'PLAN_READY', `Plan generated for ${promptId}`);
+  }
+
+  updatePromptStatus(promptId: string, status: PromptRecord['status']): void {
+    this.db.prepare('UPDATE prompts SET status = ? WHERE id = ?').run(status, promptId);
   }
 
   approvePromptPlan(promptId: string, improvedPrompt: string): void {
@@ -236,7 +263,21 @@ export class MagiDatabase {
       openCodeDefaultMode: map.get('openCodeDefaultMode') === 'build' ? 'build' : 'plan',
       openCodeCliOverride: map.get('openCodeCliOverride') ?? '',
       codexCliOverride: map.get('codexCliOverride') ?? '',
-      antigravityMode: map.get('antigravityMode') === 'sdk' ? 'sdk' : 'handoff'
+      agyCliOverride: map.get('agyCliOverride') ?? '',
+      antigravityMode:
+        map.get('antigravityMode') === 'sdk'
+          ? 'sdk'
+          : map.get('antigravityMode') === 'handoff'
+            ? 'handoff'
+            : 'agy_cli',
+      layoutMode: map.get('layoutMode') === 'anime' ? 'anime' : 'triangle',
+      plannerPreference:
+        map.get('plannerPreference') === 'agy' ||
+        map.get('plannerPreference') === 'casper' ||
+        map.get('plannerPreference') === 'melchior'
+          ? (map.get('plannerPreference') as MagiSettings['plannerPreference'])
+          : 'auto',
+      autoApprovePlans: map.get('autoApprovePlans') === 'true'
     };
   }
 

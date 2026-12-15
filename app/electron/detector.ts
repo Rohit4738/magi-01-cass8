@@ -77,32 +77,62 @@ async function findCodexCli(): Promise<string | null> {
   return null;
 }
 
+async function findAgyCli(): Promise<string | null> {
+  const whereRes = await runCmd('where.exe', ['agy']);
+  if (whereRes.ok && whereRes.stdout) {
+    const first = whereRes.stdout.split(/\r?\n/)[0]?.trim();
+    if (first && fs.existsSync(first)) return first;
+  }
+  const candidates = [
+    path.join(path.dirname(process.execPath), 'tools', 'agy', 'agy.exe'),
+    'D:\\rohit1\\tools\\agy\\agy.exe',
+    path.join(process.env.USERPROFILE ?? '', '.local', 'bin', 'agy.exe'),
+    path.join(process.env.LOCALAPPDATA ?? '', 'Microsoft', 'WinGet', 'Links', 'agy.exe'),
+    path.join(process.env.LOCALAPPDATA ?? '', 'Programs', 'antigravity-cli', 'agy.exe')
+  ];
+  for (const c of candidates) {
+    if (c && fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
 export async function detectEnvironment(
   magiRoot: string,
-  overrides?: { openCodeCliOverride?: string; codexCliOverride?: string }
+  overrides?: { openCodeCliOverride?: string; codexCliOverride?: string; agyCliOverride?: string }
 ): Promise<{
   balthasar: BinaryStatus;
   casper: BinaryStatus;
   melchior: BinaryStatus;
+  agyCliPath: string | null;
+  antigravityAppPath: string | null;
   toolchains: BinaryStatus[];
 }> {
   const localAppData = process.env.LOCALAPPDATA ?? '';
   const antigravityExe = path.join(localAppData, 'Programs', 'antigravity', 'Antigravity.exe');
   const agyInstalled = fs.existsSync(antigravityExe);
-  const pySdkCheck = await runCmd('python', ['-c', 'import google.antigravity; print("ok")']);
+  const overrideAgy = overrides?.agyCliOverride?.trim();
+  const agyCliPath = overrideAgy && fs.existsSync(overrideAgy) ? overrideAgy : await findAgyCli();
+  let agyVer: string | null = null;
+  if (agyCliPath) {
+    const ver = await runCmd(agyCliPath, ['--version'], undefined, 6000);
+    if (ver.ok) agyVer = ver.stdout.split(/\r?\n/)[0] ?? null;
+  }
+  const pySdkCheck = agyCliPath ? { ok: false } : await runCmd('python', ['-c', 'import google.antigravity; print("ok")']);
 
   const balthasar: BinaryStatus = {
     agent: 'BALTHASAR',
     name: 'Google Antigravity',
-    found: agyInstalled,
-    path: agyInstalled ? antigravityExe : null,
-    version: pySdkCheck.ok ? 'SDK + App' : agyInstalled ? 'Desktop App (Handoff Mode)' : null,
-    mode: pySdkCheck.ok ? 'SDK + Handoff' : 'Handoff Ready',
-    detail: pySdkCheck.ok
-      ? 'google-antigravity Python SDK detected'
-      : agyInstalled
-        ? 'Antigravity.exe installed; Python SDK not installed (using Handoff Mode)'
-        : 'Antigravity.exe not found'
+    found: Boolean(agyCliPath || agyInstalled),
+    path: agyCliPath ?? (agyInstalled ? antigravityExe : null),
+    version: agyVer ? `agy ${agyVer}` : pySdkCheck.ok ? 'SDK + App' : agyInstalled ? 'Desktop App (Handoff Mode)' : null,
+    mode: agyCliPath ? 'agy CLI (auto / plan)' : pySdkCheck.ok ? 'SDK + Handoff' : 'Handoff Ready',
+    detail: agyCliPath
+      ? `Headless agy CLI${agyVer ? ` (${agyVer})` : ''} ready${agyInstalled ? ' + Desktop App' : ''}`
+      : pySdkCheck.ok
+        ? 'google-antigravity Python SDK detected'
+        : agyInstalled
+          ? 'Desktop App only; install agy CLI for autonomous control'
+          : 'Antigravity not found'
   };
 
   const overrideOpenCode = overrides?.openCodeCliOverride?.trim();
@@ -212,5 +242,12 @@ export async function detectEnvironment(
     }
   ];
 
-  return { balthasar, casper, melchior, toolchains };
+  return {
+    balthasar,
+    casper,
+    melchior,
+    agyCliPath,
+    antigravityAppPath: agyInstalled ? antigravityExe : null,
+    toolchains
+  };
 }

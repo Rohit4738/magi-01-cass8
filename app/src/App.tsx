@@ -11,6 +11,8 @@ declare global {
       createProject: (name: string, rootPath: string) => Promise<MagiSnapshot>;
       selectProject: (projectId: string) => Promise<MagiSnapshot>;
       submitPrompt: (originalPrompt: string) => Promise<MagiSnapshot>;
+      planPrompt: (promptId: string) => Promise<MagiSnapshot>;
+      approveAndRunPlan: (promptId: string) => Promise<MagiSnapshot>;
       getBalthasarPacket: (promptId: string) => Promise<string>;
       applyBalthasarPlan: (
         promptId: string,
@@ -40,6 +42,17 @@ declare global {
       runCodexPrompt: (
         title: string,
         prompt: string
+      ) => Promise<{
+        ok: boolean;
+        outputText?: string;
+        reportPath?: string;
+        error?: string;
+        snapshot: MagiSnapshot;
+      }>;
+      runBalthasarPrompt: (
+        title: string,
+        prompt: string,
+        mode?: 'plan' | 'auto' | 'accept-edits'
       ) => Promise<{
         ok: boolean;
         outputText?: string;
@@ -78,6 +91,9 @@ export default function App() {
   const [togglingOpenCode, setTogglingOpenCode] = useState(false);
   const [runningCasperId, setRunningCasperId] = useState<string | null>(null);
   const [runningMelchiorId, setRunningMelchiorId] = useState<string | null>(null);
+  const [runningBalthasarId, setRunningBalthasarId] = useState<string | null>(null);
+  const [rightTab, setRightTab] = useState<'telemetry' | 'reports' | 'tools'>('telemetry');
+  const [lastAutoOpenedReport, setLastAutoOpenedReport] = useState<string | null>(null);
   const [reportModal, setReportModal] = useState<{ title: string; content: string } | null>(null);
   const [confirmClearMem, setConfirmClearMem] = useState(false);
   const [contextPreview, setContextPreview] = useState<string | null>(null);
@@ -131,6 +147,21 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  useEffect(() => {
+    const finalPath = snapshot?.pipeline?.finalReportPath;
+    if (
+      snapshot?.pipeline?.stage === 'COMPLETED' &&
+      finalPath &&
+      finalPath !== lastAutoOpenedReport &&
+      window.magiApi
+    ) {
+      setLastAutoOpenedReport(finalPath);
+      void window.magiApi.readHubReport(finalPath).then((content) => {
+        setReportModal({ title: `MAGI FINAL REPORT // ${snapshot.pipeline.promptId ?? ''}`, content });
+      });
+    }
+  }, [snapshot?.pipeline?.stage, snapshot?.pipeline?.finalReportPath]);
+
   const filteredMessages = useMemo(() => {
     if (!snapshot) return [];
     if (feedFilter === 'ALL') return snapshot.messages;
@@ -142,10 +173,11 @@ export default function App() {
   async function handleSubmitPrompt(e: React.FormEvent) {
     e.preventDefault();
     if (!window.magiApi || !promptInput.trim()) return;
-    const next = await window.magiApi.submitPrompt(promptInput.trim());
-    setSnapshot(next);
+    const text = promptInput.trim();
     setPromptInput('');
-    setStatusBanner('Prompt stored in SQLite (AWAITING_PLAN for BALTHASAR).');
+    setStatusBanner('Prompt saved to SQLite — BALTHASAR auto-planning started...');
+    const next = await window.magiApi.submitPrompt(text);
+    setSnapshot(next);
   }
 
   async function handleRefresh() {
@@ -236,6 +268,28 @@ export default function App() {
       setStatusBanner(`MELCHIOR error: ${err instanceof Error ? err.message : 'failed'}`);
     } finally {
       setRunningMelchiorId(null);
+    }
+  }
+
+  async function triggerBalthasarRun(id: string, prompt: string, mode: 'plan' | 'auto' = 'plan') {
+    if (!window.magiApi || runningBalthasarId) return;
+    setRunningBalthasarId(id);
+    setStatusBanner(`Running ${id} in BALTHASAR (agy ${mode} mode)...`);
+    try {
+      const res = await window.magiApi.runBalthasarPrompt(id, prompt, mode);
+      setSnapshot(res.snapshot);
+      if (res.ok) {
+        setStatusBanner(`BALTHASAR completed ${id}${res.reportPath ? ' · report saved to hub' : ''}.`);
+        if (res.outputText) {
+          setReportModal({ title: `BALTHASAR-2 Output // ${id}`, content: res.outputText });
+        }
+      } else {
+        setStatusBanner(`BALTHASAR run error: ${res.error ?? 'failed'}`);
+      }
+    } catch (err) {
+      setStatusBanner(`BALTHASAR error: ${err instanceof Error ? err.message : 'failed'}`);
+    } finally {
+      setRunningBalthasarId(null);
     }
   }
 
@@ -412,29 +466,33 @@ export default function App() {
       ) : (
         <>
           <main className="magi-grid">
-            {/* Top Centerpiece: Exact Anime Evangelion MAGI Tri-Polygon Assembly */}
-            <section className="anime-magi-frame">
+            {/* Top Centerpiece: Clean Unclipped MAGI Triangle (default) or Optional Anime Polygon Mode */}
+            <section
+              className={`anime-magi-frame ${
+                snapshot.settings.layoutMode === 'anime' ? 'mode-anime' : 'mode-triangle'
+              }`}
+            >
               {(() => {
                 const hasAlert = snapshot.agents.some(
                   (a) => a.quotaState === 'QUOTA_WARNING' || a.quotaState === 'DEPLETED'
                 );
-                const alertCls = hasAlert ? 'alert' : '';
+                const busActive = snapshot.pipeline?.active || snapshot.agents.some((a) => a.isExecuting);
+                const linkCls = hasAlert ? 'alert' : busActive ? 'active-bus' : '';
                 return (
                   <svg
                     className="anime-connectors"
-                    viewBox="0 0 1000 364"
+                    viewBox="0 0 1000 300"
                     preserveAspectRatio="none"
                     aria-hidden="true"
                   >
-                    {/* Lines extend into the beveled polygon centers (z-index: 1 behind z-index: 3 cards) so they stay 100% flush */}
-                    <line x1="255" y1="245" x2="435" y2="115" className={`anime-link-bar ${alertCls}`} />
-                    <line x1="745" y1="245" x2="565" y2="115" className={`anime-link-bar ${alertCls}`} />
-                    <line x1="260" y1="268" x2="740" y2="268" className={`anime-link-bar ${alertCls}`} />
+                    <line x1="220" y1="205" x2="430" y2="85" className={`anime-link-bar ${linkCls}`} />
+                    <line x1="780" y1="205" x2="570" y2="85" className={`anime-link-bar ${linkCls}`} />
+                    <line x1="220" y1="225" x2="780" y2="225" className={`anime-link-bar ${linkCls}`} />
                   </svg>
                 );
               })()}
 
-              {/* Top-Left Anime Header & Telemetry (above CASPER • 3) */}
+              {/* Top-Left Header & Telemetry (above CASPER • 3) */}
               <div className="anime-side-meta" style={{ gridColumn: '1 / 2', gridRow: '1 / 2' }}>
                 <div className="anime-kanji-bar">
                   <span>質 問</span>
@@ -442,21 +500,32 @@ export default function App() {
                 </div>
                 <div className="anime-code-readout">
                   <div className="anime-code-big">CODE: 707</div>
-                  <div>FILE: MAGI_SYS</div>
-                  <div>EXTENSION: 3023</div>
-                  <div>EX_MODE: {snapshot.openCodeRunning ? 'LIVE' : 'STANDBY'}</div>
-                  <div>PRIORITY: AAA</div>
+                  <div>FILE: MAGI_SYS · MODE: {snapshot.pipeline?.stage ?? 'IDLE'}</div>
+                  <div>EX_MODE: {snapshot.openCodeRunning || snapshot.pipeline?.active ? 'LIVE' : 'STANDBY'} · PRIORITY: AAA</div>
                 </div>
               </div>
 
-              {/* Top-Right Anime Header & Info Badge (above MELCHIOR • 1) */}
+              {/* Top-Right Header & Info + Layout Toggle (above MELCHIOR • 1) */}
               <div className="anime-side-meta" style={{ gridColumn: '3 / 4', gridRow: '1 / 2' }}>
                 <div className="anime-kanji-bar">
                   <span className="anime-kanji-sub">RESOLUTION</span>
                   <span>解 決</span>
                 </div>
                 <div className="anime-info-box">
-                  情 報 · {snapshot.agents.filter((a) => a.connection !== 'MISSING').length}/3
+                  <span>情 報 · {snapshot.agents.filter((a) => a.connection !== 'MISSING').length}/3</span>
+                  <button
+                    type="button"
+                    className="filter-btn"
+                    title="Switch between Clean Triangle and Anime Polygon cards"
+                    onClick={() => {
+                      const nextMode = snapshot.settings.layoutMode === 'anime' ? 'triangle' : 'anime';
+                      void window.magiApi
+                        ?.saveSettings({ layoutMode: nextMode })
+                        .then((snap) => setSnapshot(snap));
+                    }}
+                  >
+                    {snapshot.settings.layoutMode === 'anime' ? 'ANIME' : 'TRIANGLE'}
+                  </button>
                 </div>
               </div>
 
@@ -466,13 +535,15 @@ export default function App() {
                 <div className="anime-magi-sub">
                   {snapshot.approvals.some((a) => a.status === 'PENDING')
                     ? 'APPROVAL REQUIRED'
-                    : snapshot.agents.some((a) => a.isExecuting)
-                      ? 'ACTIVE EXECUTION'
-                      : 'CONSENSUS READY'}
+                    : snapshot.pipeline?.active
+                      ? snapshot.pipeline.stage
+                      : snapshot.agents.some((a) => a.isExecuting)
+                        ? 'ACTIVE EXECUTION'
+                        : 'CONSENSUS READY'}
                 </div>
               </div>
 
-              {/* The 3 Beveled Anime Blocks: BALTHASAR • 2 (Top), CASPER • 3 (Left), MELCHIOR • 1 (Right) */}
+              {/* The 3 MAGI Units: BALTHASAR • 2 (Top), CASPER • 3 (Left), MELCHIOR • 1 (Right) */}
               {snapshot.agents.map((agent) => {
                 const isWorking = agent.isExecuting;
                 const quotaClass =
@@ -510,13 +581,21 @@ export default function App() {
                           <span className="badge badge-na">{agent.quotaState}</span>
                         </div>
                       </div>
-                      <div className="poly-top-safe" style={{ fontSize: 11, color: '#cfe9f7' }}>
+                      <div className="poly-top-safe unit-meta-line" style={{ fontSize: 11, color: '#cfe9f7' }} title={agent.role}>
                         {agent.role}
                       </div>
-                      <div className="mono-sm" style={{ color: '#9fc5d8' }}>
+                      <div
+                        className="mono-sm unit-meta-line"
+                        style={{ color: '#9fc5d8' }}
+                        title={agent.activeTaskTitle ?? 'IDLE'}
+                      >
                         TASK: {agent.activeTaskId ? `${agent.activeTaskId} — ${agent.activeTaskTitle}` : 'IDLE'}
                       </div>
-                      <div className="mono-sm poly-bottom-safe" style={{ color: '#83adc2' }}>
+                      <div
+                        className="mono-sm poly-bottom-safe unit-meta-line"
+                        style={{ color: '#83adc2' }}
+                        title={`${agent.binary?.version ?? ''} · ${agent.quotaDetail}`}
+                      >
                         BIN: {agent.binary?.version ?? (agent.binary?.found ? 'Installed' : 'Not resolved')} ·{' '}
                         {agent.quotaDetail}
                       </div>
@@ -525,6 +604,78 @@ export default function App() {
                 );
               })}
             </section>
+
+            {/* Autonomous Orchestration Status & One-Click Approval Strip */}
+            {(() => {
+              const pipe = snapshot.pipeline;
+              const plannedPrompt = snapshot.prompts.find((p) => p.status === 'PLANNED');
+              const actionPromptId = pipe?.promptId ?? plannedPrompt?.id ?? null;
+              const canApprove =
+                (pipe?.stage === 'AWAITING_PLAN_APPROVAL' || Boolean(plannedPrompt)) && !pipe?.active && actionPromptId;
+
+              return (
+                <section
+                  className={`magi-pipeline-strip ${
+                    pipe?.active
+                      ? 'active'
+                      : pipe?.stage === 'COMPLETED'
+                        ? 'completed'
+                        : pipe?.stage === 'FAILED'
+                          ? 'failed'
+                          : ''
+                  }`}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
+                    <span className={`badge ${pipe?.stage === 'COMPLETED' ? 'badge-ok' : pipe?.stage === 'FAILED' ? 'badge-err' : 'badge-warn'}`}>
+                      PIPELINE: {pipe?.stage ?? 'IDLE'}
+                    </span>
+                    {pipe?.plannerUsed && <span className="badge badge-na">{pipe.plannerUsed}</span>}
+                    {pipe && pipe.totalTasks > 0 && (
+                      <span className="mono-sm" style={{ color: 'var(--amber)' }}>
+                        TASKS {pipe.completedTasks}/{pipe.totalTasks}
+                        {pipe.reviewCycle > 0 ? ` · REVIEW CYCLE ${pipe.reviewCycle}` : ''}
+                      </span>
+                    )}
+                    <span className="mono-sm unit-meta-line" style={{ color: 'var(--text-main)' }} title={pipe?.detail}>
+                      {pipe?.detail ?? 'Submit a prompt below — MAGI auto-plans and coordinates MELCHIOR & CASPER.'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
+                    {canApprove && (
+                      <button
+                        type="button"
+                        className="btn-primary-cta"
+                        onClick={() => {
+                          setStatusBanner(`Approved ${actionPromptId} — running MELCHIOR & CASPER to completion...`);
+                          void window.magiApi?.approveAndRunPlan(actionPromptId).then(setSnapshot);
+                        }}
+                      >
+                        ✓ Approve &amp; Auto-Finish ({actionPromptId})
+                      </button>
+                    )}
+                    {pipe?.finalReportPath && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void window.magiApi
+                            ?.readHubReport(pipe.finalReportPath!)
+                            .then((content) =>
+                              setReportModal({ title: `MAGI FINAL REPORT // ${pipe.promptId ?? ''}`, content })
+                            )
+                        }
+                      >
+                        ★ View Final Report
+                      </button>
+                    )}
+                    {pipe?.active && (
+                      <button type="button" className="btn-danger" onClick={handleStopAll}>
+                        ■ Stop Pipeline
+                      </button>
+                    )}
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* Bottom Left: Prompts, Approvals & Task Board */}
             <section className="panel">
@@ -568,46 +719,90 @@ export default function App() {
                       <div key={p.id} className="row-item">
                         <div className="row-head">
                           <span style={{ color: 'var(--amber)' }}>{p.id}</span>
-                          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <span className="badge badge-warn">{p.status}</span>
-                            {p.status === 'AWAITING_PLAN' && (
+                          <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap' }}>
+                            <span
+                              className={`badge ${
+                                p.status === 'COMPLETED'
+                                  ? 'badge-ok'
+                                  : p.status === 'FAILED'
+                                    ? 'badge-err'
+                                    : 'badge-warn'
+                              }`}
+                            >
+                              {p.status}
+                            </span>
+                            {p.status === 'PLANNED' && !snapshot.pipeline?.active && (
+                              <button
+                                type="button"
+                                className="filter-btn btn-primary-cta"
+                                onClick={() => {
+                                  setStatusBanner(`Starting autonomous execution for ${p.id}...`);
+                                  void window.magiApi?.approveAndRunPlan(p.id).then(setSnapshot);
+                                }}
+                              >
+                                ✓ Approve &amp; Auto-Finish
+                              </button>
+                            )}
+                            {(p.status === 'AWAITING_PLAN' || p.status === 'PLANNED' || p.status === 'FAILED') &&
+                              !snapshot.pipeline?.active && (
+                                <button
+                                  type="button"
+                                  className="filter-btn"
+                                  onClick={() => {
+                                    setStatusBanner(`Auto-planning ${p.id} with BALTHASAR...`);
+                                    void window.magiApi?.planPrompt(p.id).then(setSnapshot);
+                                  }}
+                                >
+                                  {p.status === 'PLANNED' ? 'Re-Plan' : 'Auto-Plan'}
+                                </button>
+                              )}
+                            {p.status !== 'COMPLETED' && (
                               <button
                                 type="button"
                                 className="filter-btn"
                                 onClick={() => void handleOpenPlanModal(p.id)}
                               >
-                                Plan Handoff
+                                Plan JSON
                               </button>
                             )}
                             <button
                               type="button"
                               className="filter-btn"
-                              title="Copy handoff packet and open Google Antigravity on active project"
+                              disabled={Boolean(runningBalthasarId) || Boolean(snapshot.pipeline?.active)}
+                              title="Run prompt directly in BALTHASAR (agy CLI)"
+                              onClick={() => void triggerBalthasarRun(p.id, p.improvedPrompt ?? p.originalPrompt, 'plan')}
+                            >
+                              {runningBalthasarId === p.id ? 'AGY Running...' : 'Run AGY'}
+                            </button>
+                            <button
+                              type="button"
+                              className="filter-btn"
+                              disabled={Boolean(runningCasperId) || Boolean(snapshot.pipeline?.active)}
+                              title="Run prompt in OpenCode CLI"
+                              onClick={() => void triggerCasperRun(p.id, p.improvedPrompt ?? p.originalPrompt, 'plan')}
+                            >
+                              {runningCasperId === p.id ? 'CASPER...' : 'CASPER'}
+                            </button>
+                            <button
+                              type="button"
+                              className="filter-btn"
+                              disabled={Boolean(runningMelchiorId) || Boolean(snapshot.pipeline?.active)}
+                              title="Run prompt in Codex CLI"
+                              onClick={() => void triggerMelchiorRun(p.id, p.improvedPrompt ?? p.originalPrompt)}
+                            >
+                              {runningMelchiorId === p.id ? 'MELCHIOR...' : 'MELCHIOR'}
+                            </button>
+                            <button
+                              type="button"
+                              className="filter-btn"
+                              title="Copy handoff packet and open Google Antigravity window"
                               onClick={() =>
                                 void window.magiApi
                                   ?.openAntigravity(p.id)
                                   .then((res) => setStatusBanner(res.note))
                               }
                             >
-                              Open Antigravity
-                            </button>
-                            <button
-                              type="button"
-                              className="filter-btn"
-                              disabled={Boolean(runningCasperId)}
-                              title="Run prompt in OpenCode CLI (auto-starts server if stopped)"
-                              onClick={() => void triggerCasperRun(p.id, p.improvedPrompt ?? p.originalPrompt, 'plan')}
-                            >
-                              {runningCasperId === p.id ? 'CASPER Running...' : 'Run CASPER'}
-                            </button>
-                            <button
-                              type="button"
-                              className="filter-btn"
-                              disabled={Boolean(runningMelchiorId)}
-                              title="Run prompt in Codex CLI (workspace-write)"
-                              onClick={() => void triggerMelchiorRun(p.id, p.improvedPrompt ?? p.originalPrompt)}
-                            >
-                              {runningMelchiorId === p.id ? 'MELCHIOR Running...' : 'Run MELCHIOR'}
+                              Open App
                             </button>
                           </div>
                         </div>
@@ -730,140 +925,176 @@ export default function App() {
           </div>
         </section>
 
-        {/* Bottom Right: Hardware Telemetry, Toolchains & Reports */}
+        {/* Bottom Right: Hardware Telemetry, Toolchains & Reports (Tabbed cleanly for zero overflow) */}
         <section className="panel">
           <div className="panel-header">
-            <span>System Monitor &amp; Hub Reports</span>
-            <span>{snapshot.telemetry.source}</span>
+            <span>System &amp; Reports</span>
+            <div className="filter-bar">
+              <button
+                type="button"
+                className={`filter-btn ${rightTab === 'telemetry' ? 'active' : ''}`}
+                onClick={() => setRightTab('telemetry')}
+              >
+                SYS
+              </button>
+              <button
+                type="button"
+                className={`filter-btn ${rightTab === 'reports' ? 'active' : ''}`}
+                onClick={() => setRightTab('reports')}
+              >
+                REPORTS ({snapshot.reports.length})
+              </button>
+              <button
+                type="button"
+                className={`filter-btn ${rightTab === 'tools' ? 'active' : ''}`}
+                onClick={() => setRightTab('tools')}
+              >
+                TOOLS/LOG
+              </button>
+            </div>
           </div>
           <div className="panel-body">
-            <div className="row-item">
-              <div className="row-head">
-                <span>LOCAL CPU ({snapshot.telemetry.logicalCpus} LOGICAL)</span>
-                <span style={{ color: 'var(--amber)' }}>
-                  {snapshot.telemetry.cpuPercent !== null ? `${snapshot.telemetry.cpuPercent}%` : 'CALIBRATING...'}
-                </span>
-              </div>
-              <div className="meter-track">
-                <div
-                  className={`meter-fill ${(snapshot.telemetry.cpuPercent ?? 0) > 85 ? 'high' : ''}`}
-                  style={{ width: `${Math.min(100, snapshot.telemetry.cpuPercent ?? 0)}%` }}
-                />
-              </div>
-
-              <div className="row-head">
-                <span>LOCAL RAM</span>
-                <span style={{ color: 'var(--amber)' }}>
-                  {formatGiB(snapshot.telemetry.ramUsedBytes)} / {formatGiB(snapshot.telemetry.ramTotalBytes)} (
-                  {snapshot.telemetry.ramPercent}%)
-                </span>
-              </div>
-              <div className="meter-track">
-                <div
-                  className={`meter-fill ${snapshot.telemetry.ramPercent > 85 ? 'high' : ''}`}
-                  style={{ width: `${Math.min(100, snapshot.telemetry.ramPercent)}%` }}
-                />
-              </div>
-
-              <div className="row-head">
-                <span>GPU / VRAM</span>
-                <span className={`badge ${snapshot.telemetry.gpus.length > 0 ? 'badge-ok' : 'badge-na'}`}>
-                  {snapshot.telemetry.gpus.length > 0
-                    ? `${snapshot.telemetry.gpus.length} ADAPTERS`
-                    : 'N/A (AWAITING HELPER)'}
-                </span>
-              </div>
-              {snapshot.telemetry.gpus.map((gpu) => (
-                <div key={gpu.name} className="mono-sm">
-                  {gpu.kind.toUpperCase()} · {gpu.name}: {gpu.utilPercent !== null ? `${gpu.utilPercent}%` : 'N/A'} ·{' '}
-                  {gpu.vramUsedBytes !== null ? formatGiB(gpu.vramUsedBytes) : 'N/A'} /{' '}
-                  {gpu.vramTotalBytes !== null ? formatGiB(gpu.vramTotalBytes) : 'N/A'}
-                </div>
-              ))}
-              <div className="row-head" style={{ marginTop: 4 }}>
-                <span>GIT ISOLATION</span>
-                <span className={`badge ${snapshot.git.isGitRepo ? 'badge-ok' : 'badge-warn'}`}>
-                  {snapshot.git.isGitRepo
-                    ? `${snapshot.git.currentBranch ?? 'HEAD'} · ${snapshot.git.worktreeCount} WT · ${snapshot.git.dirtyCount} MOD`
-                    : 'NOT INITIALIZED'}
-                </span>
-              </div>
-              {snapshot.git.recentCommits.length > 0 && (
-                <div className="mono-sm" style={{ marginTop: 2 }}>
-                  LAST COMMIT: {snapshot.git.recentCommits[0]}
-                </div>
-              )}
-              {snapshot.git.changedFiles.length > 0 && (
-                <div className="mono-sm">
-                  CHANGED ({snapshot.git.changedFiles.length}): {snapshot.git.changedFiles.slice(0, 4).join(', ')}
-                </div>
-              )}
-              <div className="mono-sm">{snapshot.telemetry.note}</div>
-            </div>
-
-            <div className="mono-sm" style={{ color: 'var(--amber)' }}>
-              LOCAL TOOLCHAINS
-            </div>
-            {snapshot.toolchains.map((tc) => (
-              <div key={tc.name} className="row-item">
+            {rightTab === 'telemetry' && (
+              <div className="row-item">
                 <div className="row-head">
-                  <span>{tc.name}</span>
-                  <span className={`badge ${tc.found ? 'badge-ok' : 'badge-err'}`}>
-                    {tc.found ? 'OK' : 'PENDING'}
-                  </span>
-                </div>
-                <div className="mono-sm">{tc.detail}</div>
-              </div>
-            ))}
-
-            <div className="mono-sm" style={{ color: 'var(--amber)' }}>
-              HUB REPORTS ({snapshot.reports.length})
-            </div>
-            {snapshot.reports.map((rep) => (
-              <div key={rep.fullPath} className="row-item">
-                <div className="row-head">
-                  <span>
-                    {rep.agent} · {rep.fileName}
-                  </span>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      className="filter-btn"
-                      onClick={() =>
-                        void window.magiApi
-                          ?.readHubReport(rep.fullPath)
-                          .then((content) => setReportModal({ title: `${rep.agent} // ${rep.fileName}`, content }))
-                      }
-                    >
-                      Read
-                    </button>
-                    <button
-                      type="button"
-                      className="filter-btn"
-                      onClick={() => void window.magiApi?.openPath(rep.fullPath)}
-                    >
-                      Open
-                    </button>
-                  </div>
-                </div>
-                <div className="mono-sm">{(rep.sizeBytes / 1024).toFixed(1)} KB</div>
-              </div>
-            ))}
-
-            <div className="mono-sm" style={{ color: 'var(--amber)' }}>
-              AUDIT LOG ({snapshot.auditLog.length})
-            </div>
-            {snapshot.auditLog.slice(0, 6).map((entry) => (
-              <div key={entry.id} className="row-item">
-                <div className="row-head">
+                  <span>LOCAL CPU ({snapshot.telemetry.logicalCpus} LOGICAL)</span>
                   <span style={{ color: 'var(--amber)' }}>
-                    {entry.actor} · {entry.action}
+                    {snapshot.telemetry.cpuPercent !== null ? `${snapshot.telemetry.cpuPercent}%` : 'CALIBRATING...'}
                   </span>
-                  <span className="mono-sm">{new Date(entry.ts).toLocaleTimeString()}</span>
                 </div>
-                <div className="mono-sm">{entry.detail}</div>
+                <div className="meter-track">
+                  <div
+                    className={`meter-fill ${(snapshot.telemetry.cpuPercent ?? 0) > 85 ? 'high' : ''}`}
+                    style={{ width: `${Math.min(100, snapshot.telemetry.cpuPercent ?? 0)}%` }}
+                  />
+                </div>
+
+                <div className="row-head">
+                  <span>LOCAL RAM</span>
+                  <span style={{ color: 'var(--amber)' }}>
+                    {formatGiB(snapshot.telemetry.ramUsedBytes)} / {formatGiB(snapshot.telemetry.ramTotalBytes)} (
+                    {snapshot.telemetry.ramPercent}%)
+                  </span>
+                </div>
+                <div className="meter-track">
+                  <div
+                    className={`meter-fill ${snapshot.telemetry.ramPercent > 85 ? 'high' : ''}`}
+                    style={{ width: `${Math.min(100, snapshot.telemetry.ramPercent)}%` }}
+                  />
+                </div>
+
+                <div className="row-head">
+                  <span>GPU / VRAM</span>
+                  <span className={`badge ${snapshot.telemetry.gpus.length > 0 ? 'badge-ok' : 'badge-na'}`}>
+                    {snapshot.telemetry.gpus.length > 0
+                      ? `${snapshot.telemetry.gpus.length} ADAPTERS`
+                      : 'N/A (AWAITING HELPER)'}
+                  </span>
+                </div>
+                {snapshot.telemetry.gpus.map((gpu) => (
+                  <div key={gpu.name} className="mono-sm">
+                    {gpu.kind.toUpperCase()} · {gpu.name}: {gpu.utilPercent !== null ? `${gpu.utilPercent}%` : 'N/A'} ·{' '}
+                    {gpu.vramUsedBytes !== null ? formatGiB(gpu.vramUsedBytes) : 'N/A'} /{' '}
+                    {gpu.vramTotalBytes !== null ? formatGiB(gpu.vramTotalBytes) : 'N/A'}
+                  </div>
+                ))}
+                <div className="row-head" style={{ marginTop: 4 }}>
+                  <span>GIT ISOLATION</span>
+                  <span className={`badge ${snapshot.git.isGitRepo ? 'badge-ok' : 'badge-warn'}`}>
+                    {snapshot.git.isGitRepo
+                      ? `${snapshot.git.currentBranch ?? 'HEAD'} · ${snapshot.git.worktreeCount} WT · ${snapshot.git.dirtyCount} MOD`
+                      : 'NOT INITIALIZED'}
+                  </span>
+                </div>
+                {snapshot.git.recentCommits.length > 0 && (
+                  <div className="mono-sm" style={{ marginTop: 2 }}>
+                    LAST COMMIT: {snapshot.git.recentCommits[0]}
+                  </div>
+                )}
+                {snapshot.git.changedFiles.length > 0 && (
+                  <div className="mono-sm">
+                    CHANGED ({snapshot.git.changedFiles.length}): {snapshot.git.changedFiles.slice(0, 4).join(', ')}
+                  </div>
+                )}
+                <div className="mono-sm">SRC: {snapshot.telemetry.source} · {snapshot.telemetry.note}</div>
               </div>
-            ))}
+            )}
+
+            {rightTab === 'reports' && (
+              <>
+                <div className="mono-sm" style={{ color: 'var(--amber)' }}>
+                  HUB REPORTS ({snapshot.reports.length})
+                </div>
+                {snapshot.reports.length === 0 ? (
+                  <div className="mono-sm">No reports recorded yet. Submit a prompt to run BALTHASAR, MELCHIOR &amp; CASPER.</div>
+                ) : (
+                  snapshot.reports.map((rep) => (
+                    <div key={rep.fullPath} className="row-item">
+                      <div className="row-head">
+                        <span>
+                          {rep.agent} · {rep.fileName}
+                        </span>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="filter-btn"
+                            onClick={() =>
+                              void window.magiApi
+                                ?.readHubReport(rep.fullPath)
+                                .then((content) => setReportModal({ title: `${rep.agent} // ${rep.fileName}`, content }))
+                            }
+                          >
+                            Read
+                          </button>
+                          <button
+                            type="button"
+                            className="filter-btn"
+                            onClick={() => void window.magiApi?.openPath(rep.fullPath)}
+                          >
+                            Open
+                          </button>
+                        </div>
+                      </div>
+                      <div className="mono-sm">{(rep.sizeBytes / 1024).toFixed(1)} KB</div>
+                    </div>
+                  ))
+                )}
+              </>
+            )}
+
+            {rightTab === 'tools' && (
+              <>
+                <div className="mono-sm" style={{ color: 'var(--amber)' }}>
+                  LOCAL TOOLCHAINS
+                </div>
+                {snapshot.toolchains.map((tc) => (
+                  <div key={tc.name} className="row-item">
+                    <div className="row-head">
+                      <span>{tc.name}</span>
+                      <span className={`badge ${tc.found ? 'badge-ok' : 'badge-err'}`}>
+                        {tc.found ? 'OK' : 'PENDING'}
+                      </span>
+                    </div>
+                    <div className="mono-sm">{tc.detail}</div>
+                  </div>
+                ))}
+
+                <div className="mono-sm" style={{ color: 'var(--amber)' }}>
+                  AUDIT LOG ({snapshot.auditLog.length})
+                </div>
+                {snapshot.auditLog.slice(0, 8).map((entry) => (
+                  <div key={entry.id} className="row-item">
+                    <div className="row-head">
+                      <span style={{ color: 'var(--amber)' }}>
+                        {entry.actor} · {entry.action}
+                      </span>
+                      <span className="mono-sm">{new Date(entry.ts).toLocaleTimeString()}</span>
+                    </div>
+                    <div className="mono-sm">{entry.detail}</div>
+                  </div>
+                ))}
+              </>
+            )}
           </div>
         </section>
       </main>
@@ -897,8 +1128,13 @@ export default function App() {
               }
             }}
           />
-          <button type="submit" style={{ alignSelf: 'stretch', minWidth: 132 }} disabled={!promptInput.trim()}>
-            Submit Objective
+          <button
+            type="submit"
+            className="btn-primary-cta"
+            style={{ alignSelf: 'stretch', minWidth: 150 }}
+            disabled={!promptInput.trim() || Boolean(snapshot.pipeline?.active)}
+          >
+            {snapshot.settings.autoApprovePlans ? 'Auto-Pilot Go!' : 'Submit & Auto-Plan'}
           </button>
         </div>
       </form>

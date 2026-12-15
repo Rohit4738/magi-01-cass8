@@ -3,8 +3,10 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { WorkspaceActivityTracker } from './activityTracker';
+import { BalthasarRunner } from './adapters/balthasarRunner';
 import { CodexRunner } from './adapters/codexRunner';
 import { OpenCodeAdapter } from './adapters/opencodeAdapter';
+import { AutoOrchestrator } from './autoOrchestrator';
 import { buildTaskContextSlice } from './contextSlicer';
 import { MagiDatabase } from './database';
 import { detectEnvironment } from './detector';
@@ -39,6 +41,8 @@ let db: MagiDatabase | null = null;
 let helperClient: Win32HelperClient | null = null;
 let openCodeAdapter: OpenCodeAdapter | null = null;
 let codexRunner: CodexRunner | null = null;
+const balthasarRunner = new BalthasarRunner(null);
+let autoOrchestrator: AutoOrchestrator | null = null;
 let mcpHost: HubMcpHost | null = null;
 let mcpHostHubRoot: string | null = null;
 let activityTracker: WorkspaceActivityTracker | null = null;
@@ -145,14 +149,21 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
     try {
       cachedEnv = await detectEnvironment(magiRoot, {
         openCodeCliOverride: currentSettings.openCodeCliOverride,
-        codexCliOverride: currentSettings.codexCliOverride
+        codexCliOverride: currentSettings.codexCliOverride,
+        agyCliOverride: currentSettings.agyCliOverride
       });
+      balthasarRunner.setCliPath(cachedEnv.agyCliPath);
+      if (cachedEnv.agyCliPath && (forceDetect || balthasarRunner.getQuota().state === 'N/A')) {
+        void balthasarRunner.pollUsage().then(() => pushSnapshotToRenderer());
+      }
     } catch {
       if (!cachedEnv) {
         cachedEnv = {
           balthasar: { agent: 'BALTHASAR', name: 'Google Antigravity', found: false, path: null, version: null, mode: 'Handoff', detail: 'Detection error' },
           casper: { agent: 'CASPER', name: 'OpenCode CLI', found: false, path: null, version: null, mode: 'serve', detail: 'Detection error' },
-          melchior: { agent: 'MELCHIOR', name: 'OpenAI Codex CLI', found: false, path: null, version: null, mode: 'app-server', detail: 'Detection error' },
+          melchior: { agent: 'MELCHIOR', name: 'OpenAI Codex CLI', found: false, version: null, path: null, mode: 'app-server', detail: 'Detection error' },
+          agyCliPath: null,
+          antigravityAppPath: null,
           toolchains: []
         };
       }
@@ -192,6 +203,11 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
     ? openCodeAdapter.getQuota()
     : { state: 'N/A' as const, detail: 'OpenCode server standby' };
 
+  const balthasarQuota = cachedEnv.agyCliPath
+    ? balthasarRunner.getQuota()
+    : { state: 'N/A' as const, detail: 'Install agy CLI for auto-control (or Handoff Mode)' };
+  const pipeState = autoOrchestrator?.getState();
+
   const agents: AgentUnitState[] = [
     {
       id: 'MELCHIOR',
@@ -200,11 +216,15 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       role: 'Implementation Developer (Codex)',
       connection: cachedEnv.melchior.found ? 'READY' : 'MISSING',
       quotaState: 'N/A',
-      quotaDetail: cachedEnv.melchior.found ? 'N/A (Codex CLI quota not exposed)' : 'CLI not resolved',
-      activeTaskId: mTask?.id ?? null,
-      activeTaskTitle: mTask?.title ?? null,
+      quotaDetail: cachedEnv.melchior.found ? 'Codex CLI connected' : 'CLI not resolved',
+      activeTaskId: mTask?.id ?? (pipeState?.active && pipeState.currentAgent === 'MELCHIOR' ? pipeState.currentTaskId : null),
+      activeTaskTitle: mTask?.title ?? (pipeState?.active && pipeState.currentAgent === 'MELCHIOR' ? pipeState.detail : null),
       activeTaskStatus: mTask?.status ?? null,
-      isExecuting: Boolean(codexRunner?.isExecuting() || activityTracker?.isRecentlyActive('MELCHIOR')),
+      isExecuting: Boolean(
+        codexRunner?.isExecuting() ||
+          (pipeState?.active && pipeState.currentAgent === 'MELCHIOR') ||
+          activityTracker?.isRecentlyActive('MELCHIOR')
+      ),
       binary: cachedEnv.melchior
     },
     {
@@ -212,13 +232,17 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       codeName: 'BALTHASAR-2',
       rank: 1,
       role: 'Lead Architect & Coordinator (Antigravity)',
-      connection: cachedEnv.balthasar.found ? 'HANDOFF_ONLY' : 'MISSING',
-      quotaState: 'N/A',
-      quotaDetail: 'Handoff / SDK bridge (Phase 2)',
-      activeTaskId: bTask?.id ?? null,
-      activeTaskTitle: bTask?.title ?? null,
+      connection: cachedEnv.agyCliPath ? 'READY' : cachedEnv.balthasar.found ? 'HANDOFF_ONLY' : 'MISSING',
+      quotaState: balthasarQuota.state,
+      quotaDetail: balthasarQuota.detail,
+      activeTaskId: bTask?.id ?? (pipeState?.active && pipeState.currentAgent === 'BALTHASAR' ? pipeState.promptId : null),
+      activeTaskTitle: bTask?.title ?? (pipeState?.active && pipeState.currentAgent === 'BALTHASAR' ? pipeState.detail : null),
       activeTaskStatus: bTask?.status ?? null,
-      isExecuting: Boolean(activityTracker?.isRecentlyActive('BALTHASAR')),
+      isExecuting: Boolean(
+        balthasarRunner.isExecuting() ||
+          (pipeState?.active && pipeState.currentAgent === 'BALTHASAR') ||
+          activityTracker?.isRecentlyActive('BALTHASAR')
+      ),
       binary: cachedEnv.balthasar
     },
     {
@@ -229,10 +253,14 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
       connection: cachedEnv.casper.found ? 'READY' : 'MISSING',
       quotaState: casperQuota.state,
       quotaDetail: casperQuota.detail,
-      activeTaskId: cTask?.id ?? null,
-      activeTaskTitle: cTask?.title ?? null,
+      activeTaskId: cTask?.id ?? (pipeState?.active && pipeState.currentAgent === 'CASPER' ? pipeState.currentTaskId : null),
+      activeTaskTitle: cTask?.title ?? (pipeState?.active && pipeState.currentAgent === 'CASPER' ? pipeState.detail : null),
       activeTaskStatus: cTask?.status ?? null,
-      isExecuting: Boolean(openCodeAdapter?.isTurnRunning() || activityTracker?.isRecentlyActive('CASPER')),
+      isExecuting: Boolean(
+        openCodeAdapter?.isTurnRunning() ||
+          (pipeState?.active && pipeState.currentAgent === 'CASPER') ||
+          activityTracker?.isRecentlyActive('CASPER')
+      ),
       binary: cachedEnv.casper
     }
   ];
@@ -262,6 +290,20 @@ async function buildSnapshot(forceDetect = false): Promise<MagiSnapshot> {
     },
     openCodeRunning: Boolean(openCodeAdapter?.isRunning()),
     mcpHub: mcpHost?.getStatus() ?? { running: false, url: null, port: null },
+    pipeline: pipeState ?? {
+      active: false,
+      stage: 'IDLE',
+      promptId: null,
+      plannerUsed: null,
+      currentTaskId: null,
+      currentAgent: null,
+      completedTasks: 0,
+      totalTasks: 0,
+      reviewCycle: 0,
+      detail: 'MAGI Autonomous Pipeline standby.',
+      finalReportPath: null,
+      error: null
+    },
     dbHealth: db.quickCheck(),
     lastRefreshedAt: new Date().toISOString()
   };
@@ -304,8 +346,51 @@ function createWindow(): void {
   }
 }
 
+async function ensureOpenCodeRunning(): Promise<OpenCodeAdapter | null> {
+  if (!cachedEnv) await buildSnapshot(true);
+  if (openCodeAdapter?.isRunning()) return openCodeAdapter;
+  const cliPath = cachedEnv?.casper.path;
+  if (!cliPath) return null;
+  openCodeAdapter = new OpenCodeAdapter(cliPath);
+  await openCodeAdapter.startServer();
+  await openCodeAdapter.pollQuota(path.dirname(getActiveHubRoot())).catch(() => {});
+  return openCodeAdapter;
+}
+
+async function ensureMcpHubRunning(): Promise<void> {
+  const hubRoot = getActiveHubRoot();
+  const magiRoot = path.dirname(hubRoot);
+  ensureHubInitialized(hubRoot, getActiveProjectRecord()?.name ?? 'MAGI', magiRoot);
+  if (mcpHost && mcpHostHubRoot !== hubRoot) {
+    mcpHost.stop();
+    mcpHost = null;
+    mcpHostHubRoot = null;
+  }
+  if (!mcpHost) {
+    mcpHost = new HubMcpHost(magiRoot, hubRoot, db!.dbPath);
+    mcpHostHubRoot = hubRoot;
+  }
+  if (!mcpHost.getStatus().running) {
+    await mcpHost.start();
+  }
+}
+
 app.whenReady().then(() => {
   db = new MagiDatabase(DEFAULT_HUB_ROOT);
+  autoOrchestrator = new AutoOrchestrator({
+    db: () => db!,
+    getBalthasar: () => balthasarRunner,
+    getCodex: () => {
+      const cliPath = cachedEnv?.melchior.path;
+      if (!cliPath) return null;
+      if (!codexRunner) codexRunner = new CodexRunner(cliPath);
+      return codexRunner;
+    },
+    ensureOpenCode: ensureOpenCodeRunning,
+    ensureMcpHub: ensureMcpHubRunning,
+    getSettings: () => db!.getSettings(),
+    pushSnapshot: pushSnapshotToRenderer
+  });
 
   ipcMain.handle('magi:get-snapshot', () => buildSnapshot(false));
   ipcMain.handle('magi:refresh', () => buildSnapshot(true));
@@ -323,12 +408,35 @@ app.whenReady().then(() => {
     await bindActiveProjectHub(true);
     return buildSnapshot(false);
   });
-  ipcMain.handle('magi:submit-prompt', (_evt, originalPrompt: string) => {
+  ipcMain.handle('magi:submit-prompt', async (_evt, originalPrompt: string) => {
     if (!db) throw new Error('DB missing');
-    const projects = db.listProjects();
-    const targetId = activeProjectId ?? projects[0]?.id;
-    if (!targetId) throw new Error('No active project');
-    db.createPrompt(targetId, originalPrompt.trim());
+    if (!cachedEnv) await buildSnapshot(true);
+    const active = getActiveProjectRecord();
+    if (!active) throw new Error('No active project');
+    const created = db.createPrompt(active.id, originalPrompt.trim());
+    if (autoOrchestrator && !autoOrchestrator.isRunning()) {
+      void autoOrchestrator.planPrompt(active, created.id);
+    }
+    return buildSnapshot(false);
+  });
+  ipcMain.handle('magi:plan-prompt', async (_evt, promptId: string) => {
+    if (!db) throw new Error('DB missing');
+    if (!cachedEnv) await buildSnapshot(true);
+    const active = getActiveProjectRecord();
+    if (!active) throw new Error('No active project');
+    if (autoOrchestrator && !autoOrchestrator.isRunning()) {
+      void autoOrchestrator.planPrompt(active, promptId);
+    }
+    return buildSnapshot(false);
+  });
+  ipcMain.handle('magi:approve-and-run', async (_evt, promptId: string) => {
+    if (!db) throw new Error('DB missing');
+    if (!cachedEnv) await buildSnapshot(true);
+    const active = getActiveProjectRecord();
+    if (!active) throw new Error('No active project');
+    if (autoOrchestrator && !autoOrchestrator.isRunning()) {
+      void autoOrchestrator.executeApprovedPlan(active, promptId);
+    }
     return buildSnapshot(false);
   });
   ipcMain.handle('magi:get-balthasar-packet', (_evt, promptId: string) => {
@@ -564,6 +672,45 @@ app.whenReady().then(() => {
       return { ok: false, error: msg, snapshot };
     }
   });
+  ipcMain.handle(
+    'magi:run-balthasar-prompt',
+    async (_evt, payload: { title: string; prompt: string; mode?: 'plan' | 'auto' | 'accept-edits' }) => {
+      if (!cachedEnv) await buildSnapshot(true);
+      if (!balthasarRunner.isAvailable()) {
+        const snapshot = await buildSnapshot(false);
+        return { ok: false, error: 'Antigravity CLI (agy.exe) not resolved', snapshot };
+      }
+      const active = getActiveProjectRecord();
+      const hubRoot = getActiveHubRoot();
+      const magiRoot = path.dirname(hubRoot);
+      try {
+        db?.logAudit('BALTHASAR', 'AGY_RUN_START', payload.title);
+        const runPromise = balthasarRunner.runPrompt(magiRoot, payload.prompt, { mode: payload.mode ?? 'plan' });
+        pushSnapshotToRenderer();
+        const res = await runPromise;
+        void balthasarRunner.pollUsage().catch(() => {});
+        let reportPath: string | undefined;
+        if (res.ok || res.outputText) {
+          reportPath = recordAgentExchange(hubRoot, {
+            projectId: active?.id ?? 'MAGI',
+            taskId: payload.title.slice(0, 32) || 'BALTHASAR-RUN',
+            sender: 'BALTHASAR',
+            recipient: 'ALL',
+            type: 'STATUS_UPDATE',
+            summary: (res.outputText || res.error || 'BALTHASAR run completed').slice(0, 220),
+            reportTitle: `BALTHASAR Run: ${payload.title}`,
+            reportBody: res.outputText || res.error || '(No output text)'
+          });
+        }
+        const snapshot = await buildSnapshot(false);
+        return { ok: res.ok, outputText: res.outputText, reportPath, error: res.error, snapshot };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'BALTHASAR run failed';
+        const snapshot = await buildSnapshot(false);
+        return { ok: false, error: msg, snapshot };
+      }
+    }
+  );
   ipcMain.handle('magi:open-antigravity', async (_evt, promptId?: string) => {
     if (!db) throw new Error('DB missing');
     if (!cachedEnv) await buildSnapshot(true);
@@ -581,7 +728,7 @@ app.whenReady().then(() => {
       }
     }
 
-    const agyExe = cachedEnv?.balthasar.path;
+    const agyExe = cachedEnv?.antigravityAppPath;
     if (agyExe && fs.existsSync(agyExe)) {
       spawn(agyExe, [active.rootPath], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
       db.logAudit('BALTHASAR', 'OPEN_ANTIGRAVITY', `Opened ${active.rootPath}${copiedPacket ? ' (packet copied)' : ''}`);
@@ -640,6 +787,7 @@ app.whenReady().then(() => {
       `DB:${snapshot.dbHealth}`,
       `Helper:${helperPing?.ok ? 'OK' : 'OFFLINE'}`,
       `Git:${snapshot.git.isGitRepo ? 'OK' : 'NO_REPO'}`,
+      `AgyCLI:${cachedEnv?.agyCliPath ? 'OK' : 'MISSING'}`,
       `OpenCodeCLI:${cachedEnv?.casper.found ? 'OK' : 'MISSING'}`,
       `CodexCLI:${cachedEnv?.melchior.found ? 'OK' : 'MISSING'}`
     ];
@@ -654,15 +802,18 @@ app.whenReady().then(() => {
     }
   });
   ipcMain.handle('magi:stop-all', async () => {
+    autoOrchestrator?.stop();
+    balthasarRunner.stop();
     openCodeAdapter?.stopServer();
     codexRunner?.stop();
     const killed = helperClient ? await helperClient.killAll() : 0;
     db?.logAudit('USER', 'EMERGENCY_STOP_ALL', `Stop All invoked (helper=${Boolean(helperClient)}, res=${killed})`);
+    pushSnapshotToRenderer();
     return {
       stopped: killed,
       note: helperClient
-        ? 'Stopped OpenCode/Codex & executed Win32 TerminateJobObject(all:true).'
-        : 'Stopped OpenCode/Codex (no Win32 helper active).'
+        ? 'Stopped pipeline, BALTHASAR/OpenCode/Codex & executed Win32 TerminateJobObject(all:true).'
+        : 'Stopped pipeline and BALTHASAR/OpenCode/Codex.'
     };
   });
 
@@ -675,6 +826,8 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  autoOrchestrator?.stop();
+  balthasarRunner.stop();
   activityTracker?.stop();
   for (const w of hubWatchers) w.close();
   hubWatchers = [];

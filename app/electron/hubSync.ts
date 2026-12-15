@@ -93,9 +93,12 @@ export function readHubReports(hubRoot: string): HubReportSummary[] {
 
 export function readHubReportContent(hubRoot: string, reportFullPath: string): string {
   const reportsDir = path.resolve(hubRoot, '04_REPORTS');
+  const integrationDir = path.resolve(hubRoot, '07_INTEGRATION');
   const resolved = path.resolve(reportFullPath);
-  if (!resolved.startsWith(reportsDir + path.sep) || !resolved.endsWith('.md')) {
-    throw new Error('Access denied: path must be a .md file inside 04_REPORTS');
+  const inAllowed =
+    resolved.startsWith(reportsDir + path.sep) || resolved.startsWith(integrationDir + path.sep);
+  if (!inAllowed || !resolved.endsWith('.md')) {
+    throw new Error('Access denied: path must be a .md file inside 04_REPORTS or 07_INTEGRATION');
   }
   return fs.readFileSync(resolved, 'utf-8');
 }
@@ -201,4 +204,34 @@ export function recordAgentExchange(
   fs.writeFileSync(outboxFile, JSON.stringify(msg, null, 2), 'utf-8');
   fs.appendFileSync(path.join(hubRoot, '03_MESSAGES', 'feed.jsonl'), `${JSON.stringify(msg)}\n`, 'utf-8');
   return reportPath;
+}
+
+export function summarizeWorkspaceTree(rootPath: string, maxEntries = 75): string {
+  if (!fs.existsSync(rootPath)) return '(Project directory does not exist yet)';
+  const skipDirs = new Set(['node_modules', '.git', 'hub', '.worktrees', 'dist', 'dist-electron', 'target', 'release', '.venv', 'build']);
+  const results: string[] = [];
+
+  const walk = (dir: string, depth: number) => {
+    if (depth > 3 || results.length >= maxEntries) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (results.length >= maxEntries) break;
+      if (skipDirs.has(ent.name)) continue;
+      const rel = path.relative(rootPath, path.join(dir, ent.name)).replace(/\\/g, '/');
+      if (ent.isDirectory()) {
+        results.push(`${rel}/`);
+        walk(path.join(dir, ent.name), depth + 1);
+      } else {
+        results.push(rel);
+      }
+    }
+  };
+
+  walk(rootPath, 0);
+  return results.length > 0 ? results.join('\n') : '(Empty workspace)';
 }

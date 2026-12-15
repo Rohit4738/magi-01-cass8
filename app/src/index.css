@@ -54,7 +54,8 @@ body,
 .magi-shell {
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  height: 100vh;
+  overflow: hidden;
   background-image:
     linear-gradient(rgba(255, 154, 31, 0.03) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 154, 31, 0.03) 1px, transparent 1px);
@@ -159,11 +160,12 @@ button:disabled {
 
 .magi-grid {
   flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  grid-template-rows: auto minmax(320px, 1fr);
-  gap: 10px;
-  padding: 10px 14px;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 8px 12px;
+  padding: 8px 14px;
 }
 
 .panel {
@@ -172,8 +174,8 @@ button:disabled {
   box-shadow: inset 0 1px 0 rgba(255, 154, 31, 0.08);
   display: flex;
   flex-direction: column;
-  min-height: 300px;
-  max-height: 480px;
+  min-height: 0;
+  height: 100%;
   position: relative;
 }
 
@@ -197,20 +199,19 @@ button:disabled {
   background: linear-gradient(90deg, var(--orange) 0%, var(--crimson-bright) 100%);
 }
 
-/* Iconic Evangelion Anime MAGI Tri-Polygon Centerpiece */
+/* Iconic Evangelion MAGI Tri-Unit Chamber (unclipped clean cards or optional anime polygons) */
 .anime-magi-frame {
   grid-column: 1 / 4;
   position: relative;
   border: 2px solid var(--amber);
   background: #05070a;
-  padding: 12px 16px 14px;
-  min-height: 360px;
+  padding: 10px 14px;
   display: grid;
-  grid-template-columns: 1fr 1.15fr 1fr;
-  grid-template-rows: 174px 166px;
-  gap: 14px 20px;
+  grid-template-columns: 1fr 1.12fr 1fr;
+  grid-template-rows: 132px 132px;
+  gap: 12px 18px;
   overflow: hidden;
-  box-shadow: inset 0 0 30px rgba(255, 154, 31, 0.07);
+  box-shadow: inset 0 0 28px rgba(255, 154, 31, 0.07);
 }
 
 .anime-side-meta {
@@ -226,11 +227,11 @@ button:disabled {
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-mono);
-  font-size: 22px;
+  font-size: 19px;
   font-weight: 900;
-  letter-spacing: 0.28em;
+  letter-spacing: 0.24em;
   color: var(--amber);
-  padding-bottom: 6px;
+  padding-bottom: 4px;
   border-bottom: 3px double rgba(255, 154, 31, 0.65);
 }
 
@@ -242,13 +243,13 @@ button:disabled {
 
 .anime-code-readout {
   font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.45;
+  font-size: 10px;
+  line-height: 1.35;
   color: var(--amber);
 }
 
 .anime-code-big {
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 800;
   letter-spacing: 0.1em;
 }
@@ -256,14 +257,17 @@ button:disabled {
 .anime-info-box {
   align-self: flex-end;
   border: 2px solid rgba(56, 189, 248, 0.7);
-  padding: 6px 14px;
+  padding: 5px 12px;
   font-family: var(--font-mono);
-  font-size: 18px;
+  font-size: 15px;
   font-weight: 800;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.16em;
   color: #67d4ff;
   background: rgba(56, 189, 248, 0.08);
   text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .anime-connectors {
@@ -277,18 +281,34 @@ button:disabled {
 
 .anime-link-bar {
   stroke: var(--orange);
-  stroke-width: 7;
+  stroke-width: 6;
   stroke-linecap: butt;
+  transition: stroke 0.2s ease, opacity 0.2s ease;
+}
+
+.anime-link-bar.active-bus {
+  stroke: #ffbd4a;
+  animation: magiBusPulse 1s ease-in-out infinite;
 }
 
 .anime-link-bar.alert {
   stroke: var(--crimson-bright);
 }
 
+@keyframes magiBusPulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 .anime-magi-center-label {
   position: absolute;
   left: 50%;
-  top: 59%;
+  top: 56%;
   transform: translate(-50%, -50%);
   z-index: 4;
   text-align: center;
@@ -297,7 +317,7 @@ button:disabled {
 }
 
 .anime-magi-word {
-  font-size: 22px;
+  font-size: 20px;
   font-weight: 900;
   letter-spacing: 0.2em;
   color: var(--amber);
@@ -311,73 +331,112 @@ button:disabled {
   margin-top: 2px;
 }
 
-/* Beveled Polygon Wrapper with non-overlapping safe text zones */
+/* Unit card wrapper: clean unclipped triangle cards by default, optional anime bevel mode */
 .magi-poly-wrap {
   position: relative;
   z-index: 3;
   padding: 2px;
   background: var(--amber);
   transition: background 0.2s ease, filter 0.2s ease;
+  min-width: 0;
 }
 
 .magi-poly-balthasar {
   grid-column: 2 / 3;
   grid-row: 1 / 2;
-  clip-path: polygon(0 0, 100% 0, 100% 74%, 78% 100%, 22% 100%, 0 74%);
 }
 
 .magi-poly-casper {
   grid-column: 1 / 2;
   grid-row: 2 / 3;
-  clip-path: polygon(0 0, 74% 0, 100% 34%, 100% 100%, 0 100%);
 }
 
 .magi-poly-melchior {
   grid-column: 3 / 4;
   grid-row: 2 / 3;
-  clip-path: polygon(26% 0, 100% 0, 100% 100%, 0 100%, 0 34%);
 }
 
 .magi-poly-inner {
   width: 100%;
   height: 100%;
   background: linear-gradient(165deg, rgba(16, 40, 56, 0.94) 0%, rgba(10, 18, 28, 0.97) 100%);
-  padding: 10px 14px;
+  padding: 8px 12px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   gap: 3px;
+  min-width: 0;
+  overflow: hidden;
 }
 
-.magi-poly-balthasar .magi-poly-inner {
-  clip-path: polygon(0 0, 100% 0, 100% 74%, 78% 100%, 22% 100%, 0 74%);
-  padding: 10px 14px 12px;
+.anime-magi-frame.mode-anime .magi-poly-balthasar,
+.anime-magi-frame.mode-anime .magi-poly-balthasar .magi-poly-inner {
+  clip-path: polygon(0 0, 100% 0, 100% 80%, 82% 100%, 18% 100%, 0 80%);
 }
 
-.magi-poly-balthasar .poly-bottom-safe {
-  padding: 0 18%;
+.anime-magi-frame.mode-anime .magi-poly-balthasar .poly-bottom-safe {
+  padding: 0 15%;
   text-align: center;
+}
+
+.anime-magi-frame.mode-anime .magi-poly-casper,
+.anime-magi-frame.mode-anime .magi-poly-casper .magi-poly-inner {
+  clip-path: polygon(0 0, 80% 0, 100% 30%, 100% 100%, 0 100%);
+}
+
+.anime-magi-frame.mode-anime .magi-poly-casper .poly-top-safe {
+  padding-right: 20%;
+}
+
+.anime-magi-frame.mode-anime .magi-poly-melchior,
+.anime-magi-frame.mode-anime .magi-poly-melchior .magi-poly-inner {
+  clip-path: polygon(20% 0, 100% 0, 100% 100%, 0 100%, 0 30%);
+}
+
+.anime-magi-frame.mode-anime .magi-poly-melchior .poly-top-safe {
+  padding-left: 20%;
+}
+
+.unit-meta-line {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.magi-poly-casper .magi-poly-inner {
-  clip-path: polygon(0 0, 74% 0, 100% 34%, 100% 100%, 0 100%);
-  padding: 10px 14px;
+.magi-pipeline-strip {
+  grid-column: 1 / 4;
+  border: 1px solid rgba(255, 154, 31, 0.42);
+  background: linear-gradient(90deg, rgba(18, 24, 36, 0.96) 0%, rgba(10, 14, 21, 0.98) 100%);
+  padding: 7px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
-.magi-poly-casper .poly-top-safe {
-  padding-right: 26%;
+.magi-pipeline-strip.active {
+  border-color: var(--amber);
+  box-shadow: inset 0 0 18px rgba(255, 154, 31, 0.14);
 }
 
-.magi-poly-melchior .magi-poly-inner {
-  clip-path: polygon(26% 0, 100% 0, 100% 100%, 0 100%, 0 34%);
-  padding: 10px 14px;
+.magi-pipeline-strip.completed {
+  border-color: var(--ok-green);
 }
 
-.magi-poly-melchior .poly-top-safe {
-  padding-left: 26%;
+.magi-pipeline-strip.failed {
+  border-color: var(--crimson-bright);
+}
+
+.btn-primary-cta {
+  border-color: var(--ok-green);
+  color: #06140c;
+  background: var(--ok-green);
+  font-weight: 800;
+}
+
+.btn-primary-cta:hover:not(:disabled) {
+  background: #4ee38e;
 }
 
 .magi-poly-wrap.agent-running {
@@ -425,17 +484,16 @@ button:disabled {
 
 /* Bottom Subtle & Spacious Prompt Console Bar */
 .anime-prompt-dock {
-  position: sticky;
-  bottom: 0;
+  flex-shrink: 0;
   z-index: 15;
-  margin: 0 14px 8px;
-  border: 1px solid rgba(255, 154, 31, 0.32);
-  background: rgba(8, 10, 15, 0.96);
-  padding: 8px 12px;
+  margin: 0 14px 6px;
+  border: 1px solid rgba(255, 154, 31, 0.34);
+  background: rgba(8, 10, 15, 0.98);
+  padding: 7px 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.8);
+  gap: 5px;
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.7);
 }
 
 .anime-dock-row {
@@ -456,16 +514,16 @@ button:disabled {
 
 .anime-dock-input {
   flex: 1;
-  min-height: 54px;
-  max-height: 110px;
+  min-height: 44px;
+  max-height: 92px;
   resize: vertical;
   background: rgba(13, 17, 25, 0.9);
   border: 1px solid rgba(255, 154, 31, 0.24);
   color: var(--text-main);
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.45;
-  padding: 8px 10px;
+  line-height: 1.4;
+  padding: 7px 10px;
 }
 
 .anime-dock-input:focus {
@@ -700,30 +758,41 @@ button:disabled {
 @media (max-width: 1240px) {
   .magi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    grid-template-rows: auto auto auto;
+    grid-template-rows: auto auto minmax(0, 1fr) minmax(0, 1fr);
   }
-  .anime-magi-frame {
+  .anime-magi-frame,
+  .magi-pipeline-strip {
     grid-column: 1 / 3;
   }
 }
 
 @media (max-width: 960px) {
+  .magi-shell {
+    height: auto;
+    min-height: 100vh;
+    overflow: visible;
+  }
   .magi-grid {
     grid-template-columns: 1fr;
     grid-template-rows: auto;
   }
-  .anime-magi-frame {
+  .anime-magi-frame,
+  .magi-pipeline-strip {
     grid-column: 1 / 2;
     display: flex;
     flex-direction: column;
     min-height: auto;
   }
+  .panel {
+    min-height: 260px;
+    max-height: 420px;
+  }
   .anime-connectors,
   .anime-magi-center-label {
     display: none;
   }
-  .magi-poly-wrap,
-  .magi-poly-wrap .magi-poly-inner {
+  .anime-magi-frame.mode-anime .magi-poly-wrap,
+  .anime-magi-frame.mode-anime .magi-poly-wrap .magi-poly-inner {
     clip-path: none;
     padding: 8px 12px;
   }
