@@ -20,7 +20,12 @@ export class CodexRunner {
     return this.running;
   }
 
-  async runPrompt(projectRoot: string, prompt: string, timeoutMs = 180_000): Promise<CodexRunResult> {
+  async runPrompt(
+    projectRoot: string,
+    prompt: string,
+    timeoutMs = 240_000,
+    onProgress?: (detail: string) => void
+  ): Promise<CodexRunResult> {
     if (this.running) {
       return { ok: false, outputText: '', eventsCount: 0, error: 'Codex task already running' };
     }
@@ -79,12 +84,17 @@ export class CodexRunner {
           try {
             const ev = JSON.parse(line) as {
               type?: string;
-              item?: { type?: string; text?: string };
+              item?: { type?: string; text?: string; command?: string };
               message?: string;
             };
             eventsCount += 1;
-            if (ev.item?.type === 'agent_message' && ev.item.text) {
+            if (ev.item?.type === 'command_execution' && ev.item.command) {
+              onProgress?.(`Running command: ${ev.item.command.slice(0, 56)}`);
+            } else if (ev.item?.type === 'agent_message' && ev.item.text) {
               lastAgentMessage = ev.item.text;
+              onProgress?.('Drafting implementation summary...');
+            } else if (ev.type === 'turn.started') {
+              onProgress?.('Executing task in workspace...');
             }
           } catch {
             // Ignore non-JSON lines

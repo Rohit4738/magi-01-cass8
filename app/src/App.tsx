@@ -743,7 +743,10 @@ export default function App() {
                                 ✓ Approve &amp; Auto-Finish
                               </button>
                             )}
-                            {(p.status === 'AWAITING_PLAN' || p.status === 'PLANNED' || p.status === 'FAILED') &&
+                            {(p.status === 'AWAITING_PLAN' ||
+                              p.status === 'PLANNING' ||
+                              p.status === 'PLANNED' ||
+                              p.status === 'FAILED') &&
                               !snapshot.pipeline?.active && (
                                 <button
                                   type="button"

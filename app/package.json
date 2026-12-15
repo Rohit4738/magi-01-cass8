@@ -1,6 +1,6 @@
 {
   "name": "magi-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "PROJECT MAGI — Multi-Agent Generative Intelligence Windows Desktop Orchestrator",
   "main": "dist-electron/main.js",

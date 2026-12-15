@@ -41,6 +41,33 @@ interface ReviewVerdict {
 
 const DESTRUCTIVE_PATTERN = /(\bformat\s+[a-z]:|\brm\s+-rf\s+[\/\\]|del\s+\/f\s+\/s\s+\/q\s+c:\\|reg\s+delete\s+hklm)/i;
 
+export const PLAN_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    improvedPrompt: { type: 'string' },
+    architectureNotes: { type: 'string' },
+    tasks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          title: { type: 'string' },
+          description: { type: 'string' },
+          assignedAgent: { type: 'string', enum: ['MELCHIOR', 'CASPER', 'BALTHASAR'] },
+          mode: { type: 'string', enum: ['build', 'plan', 'lead'] },
+          priority: { type: 'string', enum: ['high', 'medium', 'low'] },
+          dependencies: { type: 'array', items: { type: 'string' } },
+          requiredFiles: { type: 'array', items: { type: 'string' } },
+          acceptanceCriteria: { type: 'array', items: { type: 'string' } }
+        },
+        required: ['id', 'title', 'description', 'assignedAgent', 'dependencies', 'requiredFiles', 'acceptanceCriteria']
+      }
+    }
+  },
+  required: ['improvedPrompt', 'tasks']
+};
+
 function normalizeTaskId(rawId: string, promptPrefix: string, idx: number): string {
   const clean = rawId.replace(/[^A-Za-z0-9_-]/g, '');
   if (!clean) return `${promptPrefix}-T${idx + 1}`;
@@ -228,18 +255,27 @@ export class AutoOrchestrator {
     mode: 'plan' | 'build' | 'auto',
     projectRoot: string,
     title: string,
-    prompt: string
+    prompt: string,
+    extraOpts?: { jsonSchema?: Record<string, unknown>; disableSlashCommands?: boolean; timeoutMs?: number }
   ): Promise<{ ok: boolean; output: string; error?: string }> {
     if (this.abortRequested) return { ok: false, output: '', error: 'Aborted' };
 
     this.updateState({ currentAgent: agent });
+    const progressCb = (stepDetail: string) => {
+      if (!this.abortRequested) {
+        this.updateState({ detail: `${agent}: ${stepDetail}` });
+      }
+    };
 
     if (agent === 'BALTHASAR') {
       const balthasar = this.deps.getBalthasar();
       if (balthasar.isAvailable()) {
         const res = await balthasar.runPrompt(projectRoot, prompt, {
           mode: mode === 'plan' ? 'plan' : 'auto',
-          timeoutMs: 240_000
+          timeoutMs: extraOpts?.timeoutMs ?? 240_000,
+          disableSlashCommands: extraOpts?.disableSlashCommands,
+          jsonSchema: extraOpts?.jsonSchema,
+          onProgress: progressCb
         });
         if (!res.authRequired) {
           return { ok: res.ok, output: res.outputText, error: res.error };
@@ -248,7 +284,7 @@ export class AutoOrchestrator {
       // Transparent fallback to MELCHIOR if agy is unavailable/unauthenticated for build steps
       const codex = this.deps.getCodex();
       if (codex) {
-        const res = await codex.runPrompt(projectRoot, prompt, 240_000);
+        const res = await codex.runPrompt(projectRoot, prompt, extraOpts?.timeoutMs ?? 240_000, progressCb);
         return { ok: res.ok, output: res.outputText, error: res.error };
       }
       return { ok: false, output: '', error: 'BALTHASAR agy CLI requires login or fallback unavailable' };
@@ -257,6 +293,7 @@ export class AutoOrchestrator {
     if (agent === 'CASPER') {
       const oc = await this.deps.ensureOpenCode();
       if (!oc) return { ok: false, output: '', error: 'OpenCode CLI not available' };
+      progressCb(`Running OpenCode (${mode}) session...`);
       const res = await oc.runPrompt({
         title,
         directory: projectRoot,
@@ -270,7 +307,7 @@ export class AutoOrchestrator {
 
     const codex = this.deps.getCodex();
     if (!codex) return { ok: false, output: '', error: 'Codex CLI not available' };
-    const res = await codex.runPrompt(projectRoot, prompt, 240_000);
+    const res = await codex.runPrompt(projectRoot, prompt, extraOpts?.timeoutMs ?? 240_000, progressCb);
     return { ok: res.ok, output: res.outputText, error: res.error };
   }
 
@@ -306,7 +343,7 @@ export class AutoOrchestrator {
       const workspaceTree = summarizeWorkspaceTree(project.rootPath, 75);
       const shortPrefix = promptId.replace(/[^A-Za-z0-9]/g, '').slice(-5) || 'P1';
       const architectPrompt = [
-        `You are BALTHASAR, Lead Architect of MAGI.`,
+        `You are BALTHASAR, Lead Architect of MAGI. This is a READ-ONLY planning step: do NOT create, edit, or delete files.`,
         `Project: ${project.name}`,
         `Workspace Root: ${project.rootPath}`,
         ``,
@@ -316,32 +353,29 @@ export class AutoOrchestrator {
         `User Original Objective (DO NOT alter intent):`,
         promptRec.originalPrompt,
         ``,
+        `If a repository URL is mentioned and the workspace is empty, plan concrete implementation tasks directly (for example cloning/inspecting the reference repo cleanly in Task 1 if needed) without running interactive prompts or long browsing loops.`,
         `Break this into a practical, complete implementation plan of 2 to 6 concrete tasks so MELCHIOR (Codex CLI developer) and CASPER (OpenCode QA/tests/research) can finish the entire project cleanly.`,
         `Rules:`,
         `1. Keep implementation coding tasks on assignedAgent="MELCHIOR" (mode="build") and test/verification/research tasks on assignedAgent="CASPER" (mode="build" or "plan").`,
         `2. requiredFiles MUST be valid relative file paths (no leading slash, no "..") and NEVER overlap between MELCHIOR and CASPER.`,
         `3. Every task must list clear dependencies (task IDs) and concrete acceptanceCriteria.`,
-        `4. Return ONLY raw valid JSON matching this schema (no markdown explanation outside JSON):`,
-        `{`,
-        `  "improvedPrompt": "Concise technical expansion preserving user's original intent verbatim",`,
-        `  "architectureNotes": "Key modules, tech stack, and entry points",`,
-        `  "tasks": [`,
-        `    {`,
-        `      "id": "T1",`,
-        `      "title": "...",`,
-        `      "description": "Exact implementation instructions, libraries, commands to verify",`,
-        `      "assignedAgent": "MELCHIOR",`,
-        `      "mode": "build",`,
-        `      "priority": "high",`,
-        `      "dependencies": [],`,
-        `      "requiredFiles": ["src/index.ts"],`,
-        `      "acceptanceCriteria": ["..."]`,
-        `    }`,
-        `  ]`,
-        `}`
+        `4. Return ONLY valid JSON matching the schema.`
       ].join('\n');
 
-      let planRes = await this.runSingleUnit(plannerAgent, 'plan', project.rootPath, `Plan ${promptId}`, architectPrompt);
+      const planExtraOpts = {
+        disableSlashCommands: true,
+        jsonSchema: PLAN_JSON_SCHEMA,
+        timeoutMs: 240_000
+      };
+
+      let planRes = await this.runSingleUnit(
+        plannerAgent,
+        'plan',
+        project.rootPath,
+        `Plan ${promptId}`,
+        architectPrompt,
+        plannerAgent === 'BALTHASAR' ? planExtraOpts : undefined
+      );
       if (this.abortRequested) return;
 
       // Fallback if agy CLI failed unexpectedly while another CLI exists
@@ -369,14 +403,16 @@ export class AutoOrchestrator {
           validated.errors.join('\n'),
           ``,
           `Original prompt: ${promptRec.originalPrompt}`,
-          `Return ONLY corrected valid JSON matching the exact schema.`
+          `Do NOT edit files. Return ONLY corrected valid JSON matching the exact schema.`
         ].join('\n');
+        const activeAgent = this.state.currentAgent ?? plannerAgent;
         const retry = await this.runSingleUnit(
-          this.state.currentAgent ?? plannerAgent,
+          activeAgent,
           'plan',
           project.rootPath,
           `Repair Plan ${promptId}`,
-          repairPrompt
+          repairPrompt,
+          activeAgent === 'BALTHASAR' ? planExtraOpts : undefined
         );
         if (retry.ok) {
           validated = normalizeAndValidatePlan(retry.output, shortPrefix);

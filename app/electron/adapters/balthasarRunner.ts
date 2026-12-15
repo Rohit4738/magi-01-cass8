@@ -19,25 +19,52 @@ export function extractJsonObject(raw: string): unknown | null {
   try {
     return JSON.parse(trimmed);
   } catch {
-    // Continue searching code fences or object bounds
+    // Continue searching code fences or balanced JSON spans
   }
 
-  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
-  if (fenceMatch?.[1]) {
-    try {
-      return JSON.parse(fenceMatch[1]);
-    } catch {
-      // Fall through to brace scan
+  for (const match of trimmed.matchAll(/```(?:json)?\s*([\s\S]*?)\s*```/gi)) {
+    if (match[1]) {
+      try {
+        return JSON.parse(match[1]);
+      } catch {
+        // Try next block
+      }
     }
   }
 
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  if (firstBrace !== -1 && lastBrace > firstBrace) {
-    try {
-      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1));
-    } catch {
-      return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let start = -1;
+
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      if (depth === 0) start = i;
+      depth += 1;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start !== -1) {
+          try {
+            return JSON.parse(trimmed.slice(start, i + 1));
+          } catch {
+            start = -1;
+          }
+        }
+      }
     }
   }
   return null;
@@ -159,7 +186,13 @@ export class BalthasarRunner {
   async runPrompt(
     projectRoot: string,
     prompt: string,
-    opts?: { mode?: 'plan' | 'auto' | 'accept-edits'; timeoutMs?: number }
+    opts?: {
+      mode?: 'plan' | 'auto' | 'accept-edits';
+      timeoutMs?: number;
+      disableSlashCommands?: boolean;
+      jsonSchema?: Record<string, unknown>;
+      onProgress?: (detail: string) => void;
+    }
   ): Promise<BalthasarRunResult> {
     if (this.running) {
       return { ok: false, outputText: '', error: 'BALTHASAR agy turn already in flight' };
@@ -170,9 +203,14 @@ export class BalthasarRunner {
 
     const mode = opts?.mode ?? 'plan';
     const timeoutMs = opts?.timeoutMs ?? 240_000;
-    const args = ['-p', prompt, '--mode', mode, '--output-format', 'json'];
-    if (mode !== 'plan') {
-      args.push('--dangerously-skip-permissions');
+    const args = ['-p', prompt, '--dangerously-skip-permissions', '--output-format', 'stream-json'];
+    if (opts?.disableSlashCommands) {
+      args.push('--disable-slash-commands');
+    } else {
+      args.push('--mode', mode);
+    }
+    if (opts?.jsonSchema) {
+      args.push('--json-schema', JSON.stringify(opts.jsonSchema));
     }
 
     this.running = true;
@@ -184,20 +222,88 @@ export class BalthasarRunner {
       child.stdin.end();
       this.proc = child;
 
-      let stdoutBuf = '';
+      let lineBuf = '';
+      let rawStdout = '';
       let stderrBuf = '';
       let finished = false;
+      let streamedText = '';
+      let finalResult: {
+        conversation_id?: string;
+        status?: string;
+        response?: string;
+        duration_seconds?: number;
+        usage?: { total_tokens?: number };
+        denied_actions?: Array<{ action?: string; display_name?: string }>;
+        error?: string;
+      } | null = null;
 
       const timer = setTimeout(() => {
         if (!finished) {
           finished = true;
           this.stop();
-          resolve({ ok: false, outputText: stdoutBuf.trim(), error: 'BALTHASAR agy execution timed out' });
+          resolve({
+            ok: false,
+            outputText: (finalResult?.response ?? streamedText).trim(),
+            error: 'BALTHASAR agy execution timed out'
+          });
         }
       }, timeoutMs);
 
+      const handleStreamLine = (line: string) => {
+        const clean = line.trim();
+        if (!clean) return;
+        try {
+          const ev = JSON.parse(clean) as {
+            event?: string;
+            step_update?: {
+              state?: string;
+              step_type?: string;
+              tool_name?: string;
+              text_delta?: string;
+              tool_info?: {
+                parameters?: Record<string, unknown>;
+                error?: { message?: string };
+              };
+            };
+            result?: typeof finalResult;
+          };
+          if (ev.event === 'step_update' && ev.step_update) {
+            const su = ev.step_update;
+            if (su.text_delta) streamedText += su.text_delta;
+            if (su.step_type === 'tool' && su.state === 'ACTIVE') {
+              const params = su.tool_info?.parameters;
+              const target =
+                typeof params?.CommandLine === 'string'
+                  ? params.CommandLine.slice(0, 48)
+                  : typeof params?.query === 'string'
+                    ? params.query.slice(0, 48)
+                    : typeof params?.Url === 'string'
+                      ? params.Url.slice(0, 48)
+                      : typeof params?.Path === 'string'
+                        ? params.Path.slice(0, 48)
+                        : '';
+              opts?.onProgress?.(`Running ${su.tool_name ?? 'tool'}${target ? ` (${target})` : ''}...`);
+            } else if (su.step_type === 'agent_response') {
+              opts?.onProgress?.('Drafting structured response...');
+            }
+          } else if (ev.event === 'result' && ev.result) {
+            finalResult = ev.result;
+          }
+        } catch {
+          // Ignore non-JSON stdout fragments
+        }
+      };
+
       child.stdout.on('data', (c: Buffer) => {
-        stdoutBuf += c.toString('utf-8');
+        const text = c.toString('utf-8');
+        rawStdout += text;
+        lineBuf += text;
+        let nlIdx: number;
+        while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
+          const line = lineBuf.slice(0, nlIdx);
+          lineBuf = lineBuf.slice(nlIdx + 1);
+          handleStreamLine(line);
+        }
       });
       child.stderr.on('data', (c: Buffer) => {
         stderrBuf += c.toString('utf-8');
@@ -217,9 +323,10 @@ export class BalthasarRunner {
         this.running = false;
         if (finished) return;
         finished = true;
+        if (lineBuf.trim()) handleStreamLine(lineBuf);
 
         const combinedErr = stderrBuf.trim();
-        if (/not logged in|agy login|authentication/i.test(`${stdoutBuf}\n${combinedErr}`)) {
+        if (/not logged in|agy login|authentication/i.test(`${rawStdout}\n${combinedErr}`)) {
           this.quotaState = 'AUTH';
           this.quotaDetail = 'Run `agy login` to authenticate Antigravity CLI';
           resolve({
@@ -231,39 +338,39 @@ export class BalthasarRunner {
           return;
         }
 
-        const parsed = extractJsonObject(stdoutBuf) as {
-          conversation_id?: string;
-          status?: string;
-          response?: string;
-          duration_seconds?: number;
-          usage?: { total_tokens?: number };
-          error?: string;
-        } | null;
-
-        if (parsed && typeof parsed.response === 'string') {
-          const ok = code === 0 && (!parsed.status || parsed.status === 'SUCCESS');
+        if (finalResult) {
+          const responseText = (finalResult.response ?? streamedText).trim();
+          const denied = finalResult.denied_actions ?? [];
+          const hasSuccessStatus = !finalResult.status || finalResult.status === 'SUCCESS';
+          const ok = code === 0 && hasSuccessStatus && responseText.length > 0;
           this.lastUsage = {
-            totalTokens: parsed.usage?.total_tokens,
-            durationSec: parsed.duration_seconds
+            totalTokens: finalResult.usage?.total_tokens,
+            durationSec: finalResult.duration_seconds
           };
+          const errDetail =
+            finalResult.error ||
+            (denied.length > 0 ? `Denied headless permission: ${denied.map((d) => d.display_name ?? d.action).join(', ')}` : undefined) ||
+            (!responseText ? combinedErr || 'agy returned an empty response' : undefined) ||
+            (code !== 0 ? combinedErr || `agy exited (${code ?? 'null'})` : undefined);
+
           resolve({
             ok,
-            outputText: parsed.response.trim(),
-            conversationId: parsed.conversation_id,
-            totalTokens: parsed.usage?.total_tokens,
-            durationSeconds: parsed.duration_seconds,
-            error: ok ? undefined : parsed.error ?? (combinedErr || `agy exited (${code ?? 'null'})`)
+            outputText: responseText,
+            conversationId: finalResult.conversation_id,
+            totalTokens: finalResult.usage?.total_tokens,
+            durationSeconds: finalResult.duration_seconds,
+            error: ok ? undefined : errDetail
           });
           return;
         }
 
-        const rawText = stdoutBuf.trim();
-        if (code === 0 && rawText) {
-          resolve({ ok: true, outputText: rawText });
+        const rawFallback = (streamedText || rawStdout).trim();
+        if (code === 0 && rawFallback) {
+          resolve({ ok: true, outputText: rawFallback });
         } else {
           resolve({
             ok: false,
-            outputText: rawText,
+            outputText: rawFallback,
             error: combinedErr || `agy exited with code ${String(code)}`
           });
         }

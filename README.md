@@ -124,6 +124,6 @@ cargo test --target x86_64-pc-windows-gnu -- --test-threads=1
 ```
 
 ## Releases & Contributors
-* Latest tagged milestone: **`v0.2.0`** (`https://github.com/Rohit4738/magi-01-cass8/releases`)
-* To publish a release from source: tag (`git tag -a v0.2.0 -m "MAGI v0.2.0"`), push tag (`git push origin v0.2.0`), and publish via GitHub Releases.
+* Latest tagged milestone: **`v0.2.1`** (`https://github.com/Rohit4738/magi-01-cass8/releases`)
+* To publish a release from source: tag (`git tag -a v0.2.1 -m "MAGI v0.2.1"`), push tag (`git push origin v0.2.1`), and publish via GitHub Releases.
 * Contributors: [CONTRIBUTORS.md](CONTRIBUTORS.md)

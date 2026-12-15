@@ -685,7 +685,10 @@ app.whenReady().then(() => {
       const magiRoot = path.dirname(hubRoot);
       try {
         db?.logAudit('BALTHASAR', 'AGY_RUN_START', payload.title);
-        const runPromise = balthasarRunner.runPrompt(magiRoot, payload.prompt, { mode: payload.mode ?? 'plan' });
+        const runPromise = balthasarRunner.runPrompt(magiRoot, payload.prompt, {
+          mode: payload.mode ?? 'plan',
+          disableSlashCommands: (payload.mode ?? 'plan') === 'plan'
+        });
         pushSnapshotToRenderer();
         const res = await runPromise;
         void balthasarRunner.pollUsage().catch(() => {});

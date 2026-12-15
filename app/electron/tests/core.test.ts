@@ -371,6 +371,11 @@ test('parseAgyUsageOutput and extractJsonObject parse real agy CLI output cleanl
     improvedPrompt?: string;
   };
   assert.equal(parsed?.improvedPrompt, 'Build PC app');
+
+  const noisy = extractJsonObject('Note: ignore {placeholder} here.\n{"improvedPrompt":"Clean extract","tasks":[]}\nDone {ok}.') as {
+    improvedPrompt?: string;
+  };
+  assert.equal(noisy?.improvedPrompt, 'Clean extract');
 });
 
 test('normalizeAndValidatePlan and parseReviewVerdict enforce scoped tasks and blockers', () => {
